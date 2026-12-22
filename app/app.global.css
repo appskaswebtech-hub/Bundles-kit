@@ -1,0 +1,39 @@
+.violet-button-wrapper .Polaris-Button{
+    background-color: #8051ff;
+    color: #ffff;
+}
+ .violet-button-wrapper .Polaris-Button.Polaris-Button svg{
+   fill: #ffff !important;
+ }
+ .dash-edit-btn .Polaris-Button{
+    color: #8051ff;
+ }
+
+.violet-button-wrapper-1 .Polaris-Button{
+ background-color:#e9e5ff;
+ color: #5e29f0;
+}
+
+
+.Polaris-Page {
+    max-width: 1200px !important;
+}
+
+.Polaris-Page {
+    max-width: 1200px !important;
+}
+.violet-button-wrapper-1.nr-analytics-action.dashboard-node-132 {
+    padding-top: 20px;
+}
+
+@media screen and (max-width: 749px) {
+.Polaris-Page {
+    padding: 0 20px !important;
+}
+.Polaris-InlineGrid {
+    grid-template-columns: auto !important;
+}
+.Polaris-InlineStack {
+    row-gap: 18px;
+}
+}

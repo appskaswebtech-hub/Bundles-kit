@@ -1,0 +1,90 @@
+{% comment %}
+  Bundler ─ Bundle cart display (App embed)
+  Merchants enable this via: Theme Editor → App embeds → "Bundle cart display".
+  Mix & match bundles shown as one bundle line (cart transform merge) are a
+  single line in the theme's cart. Shopify exposes the bundle's items as
+  `item.item_components`, but most themes (e.g. Dawn) don't render them —
+  this lists them under the bundle line in the cart page and cart drawer,
+  like checkout does.
+
+  The data below is re-read from /cart by bundle-cart-display.js after the
+  cart changes, so it must stay in this block's markup.
+{% endcomment %}
+
+<script type="application/json" id="bdlrkit-cart-bundles">
+  {
+    "items": [
+      {%- assign first = true -%}
+      {%- for item in cart.items -%}
+        {%- if item.item_components.size > 0 -%}
+          {%- unless first -%},{%- endunless -%}
+          {%- assign first = false -%}
+          {
+            "index": {{ forloop.index }},
+            "key": {{ item.key | json }},
+            "url": {{ item.url | json }},
+            "components": [
+              {%- for component in item.item_components -%}
+                {
+                  "title": {{ component.product.title | default: component.title | json }},
+                  "variant": {% if component.variant.title != 'Default Title' %}{{ component.variant.title | json }}{% else %}null{% endif %},
+                  "quantity": {{ component.quantity }},
+                  "image": {% if component.image %}{{ component.image | image_url: width: 120 | json }}{% else %}null{% endif %},
+                  "url": {{ component.url | json }}
+                }{%- unless forloop.last -%},{%- endunless -%}
+              {%- endfor -%}
+            ]
+          }
+        {%- endif -%}
+      {%- endfor -%}
+    ]
+  }
+</script>
+<script>
+  window.BundleKitCartDisplay = {
+    showText: {{ block.settings.show_text | default: "Show [count] items" | json }},
+    hideText: {{ block.settings.hide_text | default: "Hide [count] items" | json }},
+    startOpen: {{ block.settings.start_open | json }},
+    showImages: {{ block.settings.show_images | json }}
+  };
+</script>
+{{ 'bundle-cart-display.css' | asset_url | stylesheet_tag }}
+<script src="{{ 'bundle-cart-display.js' | asset_url }}" defer></script>
+
+{% schema %}
+{
+  "name": "Bundle cart display",
+  "target": "body",
+  "settings": [
+    {
+      "type": "paragraph",
+      "content": "Lists the items of mix & match bundles shown as one bundle line under that line in your cart page and cart drawer, like checkout does."
+    },
+    {
+      "type": "checkbox",
+      "id": "start_open",
+      "label": "Show items expanded by default",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "show_images",
+      "label": "Show item images",
+      "default": true
+    },
+    {
+      "type": "text",
+      "id": "show_text",
+      "label": "Show items text",
+      "default": "Show [count] items",
+      "info": "[count] is replaced with the number of items."
+    },
+    {
+      "type": "text",
+      "id": "hide_text",
+      "label": "Hide items text",
+      "default": "Hide [count] items"
+    }
+  ]
+}
+{% endschema %}

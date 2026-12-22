@@ -1,0 +1,583 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────
+// SESSION
+// ─────────────────────────────────────────
+model Session {
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime?
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+}
+
+// ─────────────────────────────────────────
+// BUNDLE
+// ─────────────────────────────────────────
+model Bundle {
+  id   String @id @default(uuid())
+  shop String
+
+  name             String
+  title            String
+  bundleType       String  @default("QUANTITY_BREAKS")
+  prioritySequence Int     @default(100)
+  status           String  @default("ACTIVE")
+  unlistedOnShopify Boolean @default(false)
+  showWidget       Boolean @default(true)
+
+  applyOnSubscriptions Boolean @default(false)
+  numberOfRenewals     String  @default("Unlimited")
+
+  productSelectionType String  @default("ALL_PRODUCTS")
+  selectedProductIds   String? @db.Text
+
+  shortcode String?
+
+  // Shortcode (Quantity Break only): product the widget renders for when
+  // embedded via [bundlekit id="..."] on non-product pages.
+  shortcodeProductId     String?
+  shortcodeProductHandle String?
+  shortcodeProductTitle  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  quantityBreaks          QuantityBreak[]
+  discountCombination     DiscountCombination?
+  widgetSettings          WidgetSettings?
+  standaloneBundleItems   StandaloneBundleItem[]
+  standaloneBundleProduct StandaloneBundleProduct?
+  classicBundleItems      ClassicBundleItem[]
+  classicBundleSettings   ClassicBundleSettings?
+  mixMatchItems           MixMatchItem[]
+  mixMatchTiers           MixMatchTier[]
+  mixMatchSettings        MixMatchSettings?
+
+  orderLineItems ShopifyOrderLineItem[]
+  bundleOrders   BundleOrder[]
+
+  @@index([shop])
+  @@index([shop, status])
+  @@index([shop, bundleType])
+  @@index([shop, createdAt])
+}
+
+// ─────────────────────────────────────────
+// CLASSIC BUNDLE ITEM (component products)
+// ─────────────────────────────────────────
+model ClassicBundleItem {
+  id       String @id @default(uuid())
+  shop     String
+  bundleId String
+  bundle   Bundle @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+
+  productId String
+  variantId String?
+  title     String?
+  imageUrl  String? @db.Text
+  price     Float   @default(0)
+
+  quantity Int @default(1)
+
+  sortOrder Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([shop])
+  @@index([shop, bundleId])
+  @@index([bundleId, sortOrder])
+}
+
+// ─────────────────────────────────────────
+// CLASSIC BUNDLE SETTINGS (virtual bundle — no synced product)
+// ─────────────────────────────────────────
+model ClassicBundleSettings {
+  id       String @id @default(uuid())
+  shop     String
+  bundleId String @unique
+  bundle   Bundle @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+
+  description String? @db.Text
+
+  totalPriceTemplate String @default("Total: {original_price} {discounted_price}")
+  ctaButtonText      String @default("Add to cart")
+  textUnderCta       String @default("Discounts will be applied at checkout.")
+
+  discountType  String @default("PERCENTAGE")
+  discountValue Float  @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([shop])
+}
+
+// ─────────────────────────────────────────
+// MIX & MATCH ITEM (pool of products the customer can pick from)
+// ─────────────────────────────────────────
+model MixMatchItem {
+  id       String @id @default(uuid())
+  shop     String
+  bundleId String
+  bundle   Bundle @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+
+  productId     String
+  productHandle String?
+  title         String?
+  imageUrl      String? @db.Text
+
+  // JSON array of allowed variant GIDs. Null = all variants of the product.
+  variantIds String? @db.Text
+
+  sortOrder Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([shop])
+  @@index([shop, bundleId])
+  @@index([bundleId, sortOrder])
+}
+
+// ─────────────────────────────────────────
+// MIX & MATCH TIER (TIERED_MIX_MATCH only: pick N items → discount)
+// ─────────────────────────────────────────
+model MixMatchTier {
+  id       String @id @default(uuid())
+  shop     String
+  bundleId String
+  bundle   Bundle @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+
+  quantity      Int
+  discountType  String @default("PERCENTAGE")
+  discountValue Float  @default(0)
+  label         String?
+
+  sortOrder Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([shop])
+  @@index([shop, bundleId])
+  @@index([bundleId, sortOrder])
+}
+
+// ─────────────────────────────────────────
+// MIX & MATCH SETTINGS (rules + storefront texts)
+// ─────────────────────────────────────────
+model MixMatchSettings {
+  id       String @id @default(uuid())
+  shop     String
+  bundleId String @unique
+  bundle   Bundle @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+
+  description String? @db.Text
+
+  // Selection rules
+  minItems        Int     @default(2)
+  maxItems        Int?
+  allowDuplicates Boolean @default(true)
+
+  // Discount for MIX_MATCH (simple). TIERED_MIX_MATCH uses MixMatchTier rows.
+  discountType  String @default("PERCENTAGE")
+  discountValue Float  @default(0)
+
+  // Storefront texts
+  progressText       String @default("Add {{remaining}} more item(s) to unlock the bundle")
+  completeText       String @default("Bundle complete! Discount applied at checkout.")
+  totalPriceTemplate String @default("Total: {{original_price}} {{discounted_price}}")
+  ctaButtonText      String @default("Add bundle to cart")
+  textUnderCta       String @default("Discounts will be applied at checkout.")
+
+  // Cart & checkout display: merge the bundle's lines into one bundle line
+  // (cart transform linesMerge) instead of showing each item separately.
+  displayAsBundleLine Boolean @default(false)
+  bundleImageUrl      String? @db.Text // falls back to the first pool product's image
+  // Hidden Shopify product whose variant is the merged line's parent.
+  parentProductId     String?
+  parentVariantId     String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([shop])
+}
+
+// ─────────────────────────────────────────
+// STANDALONE BUNDLE ITEM (component products)
+// ─────────────────────────────────────────
+model StandaloneBundleItem {
+  id       String @id @default(uuid())
+  shop     String
+  bundleId String
+  bundle   Bundle @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+
+  productId String
+  variantId String?
+  title     String?
+  imageUrl  String? @db.Text
+
+  defaultQuantity Int  @default(1)
+  minQuantity     Int  @default(0)
+  maxQuantity     Int?
+
+  sortOrder Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([shop])
+  @@index([shop, bundleId])
+  @@index([bundleId, sortOrder])
+}
+
+// ─────────────────────────────────────────
+// STANDALONE BUNDLE PRODUCT (syncs to a real Shopify product)
+// ─────────────────────────────────────────
+model StandaloneBundleProduct {
+  id       String @id @default(uuid())
+  shop     String
+  bundleId String @unique
+  bundle   Bundle @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+
+  description      String? @db.Text
+  featuredImageUrl String? @db.Text
+
+  discountType  String @default("PERCENTAGE")
+  discountValue Float  @default(0)
+
+  // Populated once the bundle has been synced to a real Shopify product.
+  shopifyProductId String?
+  shopifyVariantId String?
+  shopifyHandle    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([shop])
+}
+
+// ─────────────────────────────────────────
+// QUANTITY BREAK
+// ─────────────────────────────────────────
+model QuantityBreak {
+  id       String @id @default(uuid())
+  shop     String
+  bundleId String
+  bundle   Bundle @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+
+  type        String @default("FIXED_QUANTITY")
+  quantity    Int
+  maxQuantity Int?
+
+  discountType  String @default("PERCENTAGE")
+  discountValue Float
+
+  savingsText String @default("Save {{discount_value}}{{discount_unit}}")
+  description String
+
+  freeShipping Boolean @default(false)
+
+  sortOrder Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([shop])
+  @@index([shop, bundleId])
+  @@index([bundleId, sortOrder])
+}
+
+// ─────────────────────────────────────────
+// DISCOUNT COMBINATION
+// ─────────────────────────────────────────
+model DiscountCombination {
+  id       String @id @default(uuid())
+  shop     String
+  bundleId String @unique
+  bundle   Bundle @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+
+  productDiscounts  Boolean @default(true)
+  orderDiscounts    Boolean @default(true)
+  shippingDiscounts Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([shop])
+  @@index([shop, bundleId])
+}
+
+// ─────────────────────────────────────────
+// WIDGET SETTINGS
+// ─────────────────────────────────────────
+model WidgetSettings {
+  id       String @id @default(uuid())
+  shop     String
+  bundleId String @unique
+  bundle   Bundle @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+
+  colors String @default("{\"primary\":\"#5C6AC4\",\"secondary\":\"#47C1BF\",\"accent\":\"#00848E\"}")
+
+  enableVariantPicker Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([shop])
+  @@index([shop, bundleId])
+}
+
+model Shop {
+  id         String         @id @default(cuid())
+  shopDomain String         @unique
+  planName   String         @default("free")
+  createdAt  DateTime       @default(now())
+  settings   ShopSetting[] 
+  orders     ShopifyOrder[]
+}
+
+model ShopSetting {
+  id         String @id @default(cuid())
+  shopId     String
+  widgetType String @default("volume")
+
+  shop Shop @relation(fields: [shopId], references: [id])
+
+  // Colors
+  primary_color        String @default("#1a1a2e")
+  selected_bg          String @default("#f0f4ff")
+  badge_bg             String @default("#5b2ed8e0")
+  badge_text           String @default("#ffffff")
+  text_color           String @default("#333333")
+  border_color         String @default("#e0e0e0")
+  original_price_color String @default("#999999")
+
+  // Spacing
+  margin_top    Int @default(16)
+  margin_bottom Int @default(16)
+
+  brandingRemoved Boolean @default(false)
+
+  @@unique([shopId, widgetType])
+}
+
+model ShopPlan {
+  id               Int       @id @default(autoincrement())
+  shop             String    @unique // one plan record per shop
+  plan             String    @default("free") // "free" | "pro" | "advanced"
+  subscriptionId   String? // Shopify AppSubscription GID
+  status           String    @default("active") // "active" | "cancelled" | "expired"
+  trialEndsAt      DateTime? // when trial expires
+  billingStartedAt DateTime? // when paid billing began
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([shop])
+}
+
+model AnalyticsSetting {
+  id               Int      @id @default(autoincrement())
+  shop             String   @unique
+  collectOrderData Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([shop])
+}
+
+model AnalyticsEvent {
+  id   String @id @default(uuid())
+  shop String
+
+  shopifyOrderId String
+  orderName      String?
+
+  orderTotal     Float  @default(0)
+  discountAmount Float  @default(0)
+  currency       String @default("USD")
+
+  createdAt DateTime @default(now())
+
+  @@unique([shop, shopifyOrderId])
+  @@index([shop])
+  @@index([shop, createdAt])
+}
+
+model OnboardingStep {
+  id          String    @id @default(cuid())
+  shopId      String
+  stepKey     String
+  isCompleted Boolean   @default(false)
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([shopId, stepKey])
+  @@index([shopId])
+  @@map("onboarding_steps")
+}
+
+model BundleSubscriptionSettings {
+  id                            Int      @id @default(autoincrement())
+  bundle_id                     String   @unique // single unique constraint is enough
+  enable_smart_subscription     Boolean  @default(false)
+  subscription_enabled          Boolean  @default(false)
+  smart_subscription_installed  Boolean  @default(false)
+  subscription_only_product_ids String?  @db.Text
+  smartsubapikey                String?  @db.Text
+  label                         String?  @default("Subscribe & Save")
+  status                        String?  @default("inactive")
+  created_at                    DateTime @default(now())
+  updated_at                    DateTime @updatedAt
+}
+
+// FOR ANAYTICS AND SHOW GRAPH 09.09.2026====================
+
+model ShopifyOrder {
+  id String @id @default(cuid())
+
+  // Shopify store
+  shopDomain String
+
+  // Shopify identifiers
+  shopifyOrderId String
+  orderNumber    String?
+
+  // Order information
+  currency String?
+
+  subtotalPrice  Decimal? @db.Decimal(12, 2)
+  totalPrice     Decimal? @db.Decimal(12, 2)
+  totalDiscount  Decimal? @db.Decimal(12, 2)
+  totalTax       Decimal? @db.Decimal(12, 2)
+  totalShipping  Decimal? @db.Decimal(12, 2)
+  refundedAmount Decimal? @db.Decimal(12, 2)
+
+  // Shopify order status
+  financialStatus   String?
+  fulfillmentStatus String?
+
+  // Shopify timestamps
+  shopifyCreatedAt DateTime
+  shopifyUpdatedAt DateTime
+  processedAt      DateTime?
+  cancelledAt      DateTime?
+
+  // Exclude test orders from analytics
+  isTest Boolean @default(false)
+
+  // Local database timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  shop Shop @relation(fields: [shopDomain], references: [shopDomain], onDelete: Cascade)
+
+  lineItems    ShopifyOrderLineItem[]
+  bundleOrders BundleOrder[]
+
+  @@unique([shopDomain, shopifyOrderId])
+  @@index([shopDomain])
+  @@index([shopDomain, shopifyCreatedAt])
+  @@index([financialStatus])
+  @@index([shopifyCreatedAt])
+}
+
+model ShopifyOrderLineItem {
+  id String @id @default(cuid())
+
+  // Parent order
+  orderId String
+
+  // Shopify identifiers
+  shopifyLineItemId String  @unique
+  productId         String?
+  variantId         String?
+
+  // Product information
+  title String?
+  sku   String?
+
+  // Quantity & pricing
+  quantity Int @default(1)
+
+  originalUnitPrice   Decimal? @db.Decimal(12, 2)
+  discountedUnitPrice Decimal? @db.Decimal(12, 2)
+
+  totalPrice     Decimal? @db.Decimal(12, 2)
+  discountAmount Decimal? @db.Decimal(12, 2)
+
+  // Bundle information
+  bundleId     String?
+  breakId      String?
+  bundleQty    Int?
+  isBundleItem Boolean @default(false)
+
+  // Optional: Shopify line-item properties
+  customAttributes Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  order  ShopifyOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  bundle Bundle?      @relation(fields: [bundleId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@index([bundleId])
+  @@index([breakId])
+  @@index([isBundleItem])
+  @@index([bundleId, breakId])
+}
+
+model BundleOrder {
+  id String @id @default(cuid())
+
+  // Parent order
+  orderId String
+
+  // Bundle information
+  bundleId String
+  breakId  String?
+
+  // Bundle quantity & financial data
+  bundleQuantity Int @default(1)
+
+  bundleRevenue  Decimal? @db.Decimal(12, 2)
+  bundleDiscount Decimal? @db.Decimal(12, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  order  ShopifyOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  bundle Bundle       @relation(fields: [bundleId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@index([bundleId])
+  @@index([breakId])
+  @@index([orderId, bundleId])
+}

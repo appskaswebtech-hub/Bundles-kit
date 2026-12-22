@@ -1,0 +1,62 @@
+{% comment %}
+  Bundler ─ Classic Bundle Widget
+  Merchants add this via: Theme Editor → Product page → Add block → "Classic bundle"
+  Shown at the end of the product page for any product included in a classic
+  bundle. Lets the customer add every bundle product to the cart in one click.
+{% endcomment %}
+
+<div
+  id="bdlrkit-classic-bundle-{{ block.id }}"
+  class="bdlrkit-classic-bundle"
+  data-block-id="{{ block.id }}"
+  data-product-id="{{ product.id }}"
+  data-currency-symbol="{{ cart.currency.symbol }}"
+  data-money-format="{{ 123456789 | money | strip_html | escape }}"
+  data-widget-type="classic-bundle"
+  data-shop="{{ shop.permanent_domain }}"
+  data-proxy-path="/apps/bundler"
+  style="margin-top:{{ block.settings.margin_top }}px;margin-bottom:{{ block.settings.margin_bottom }}px;"
+>
+  {%- comment -%} Loading skeleton shown until JS hydrates {%- endcomment -%}
+  <div class="bdlrkit-classic-bundle__loading">
+    <div class="bdlrkit-classic-bundle__skeleton-title"></div>
+    <div class="bdlrkit-classic-bundle__skeleton-row"></div>
+  </div>
+</div>
+
+{{ 'classic-bundle.css' | asset_url | stylesheet_tag }}
+<script src="{{ 'classic-bundle.js' | asset_url }}" defer></script>
+
+{% schema %}
+{
+  "name": "Classic bundle",
+  "target": "section",
+  "templates": ["product"],
+  "settings": [
+    {
+      "type": "header",
+      "content": "Spacing"
+    },
+    {
+      "type": "range",
+      "id": "margin_top",
+      "label": "Top margin",
+      "min": 0,
+      "max": 60,
+      "step": 4,
+      "default": 16,
+      "unit": "px"
+    },
+    {
+      "type": "range",
+      "id": "margin_bottom",
+      "label": "Bottom margin",
+      "min": 0,
+      "max": 60,
+      "step": 4,
+      "default": 16,
+      "unit": "px"
+    }
+  ]
+}
+{% endschema %}

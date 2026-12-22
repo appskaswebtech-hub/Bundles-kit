@@ -1,0 +1,37 @@
+query CartInput {
+  presentmentCurrencyRate
+  cart {
+    lines {
+      id
+      quantity
+      mixMatchGroup: attribute(key: "_bundler_mm_group") {
+        value
+      }
+      bundleId: attribute(key: "_bundler_bundle_id") {
+        value
+      }
+      merchandise {
+        ... on ProductVariant {
+          id
+          product {
+            id
+          }
+        }
+      }
+      cost {
+        subtotalAmount {
+          amount
+        }
+        amountPerQuantity {
+          amount
+        }
+      }
+    }
+  }
+  discount {
+    discountClasses
+    metafield(namespace: "bundler", key: "config") {
+      value
+    }
+  }
+}

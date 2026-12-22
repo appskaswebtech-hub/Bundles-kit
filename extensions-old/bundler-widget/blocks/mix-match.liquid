@@ -1,0 +1,83 @@
+{% comment %}
+  Bundler ─ Mix & Match Widget
+  Merchants add this via: Theme Editor → Product page → Add block → "Mix & match bundle"
+  Shown on the product page of any product in a mix & match bundle's pool.
+  Customers pick items from the pool and add the whole bundle to the cart.
+{% endcomment %}
+
+<div
+  id="bdlrkit-mm-{{ block.id }}"
+  class="bdlrkit-mm"
+  data-block-id="{{ block.id }}"
+  data-product-id="{{ product.id }}"
+  data-currency-symbol="{{ cart.currency.symbol }}"
+  data-money-format="{{ 123456789 | money | strip_html | escape }}"
+  data-shop="{{ shop.permanent_domain }}"
+  data-proxy-path="/apps/bundler"
+  data-add-item-text="{{ block.settings.add_item_text | escape }}"
+  data-sold-out-text="{{ block.settings.sold_out_text | escape }}"
+  data-redirect-to-cart="{{ block.settings.redirect_to_cart }}"
+  style="margin-top:{{ block.settings.margin_top }}px;margin-bottom:{{ block.settings.margin_bottom }}px;"
+  {{ block.shopify_attributes }}
+>
+  {%- comment -%} Loading skeleton shown until JS hydrates {%- endcomment -%}
+  <div class="bdlrkit-mm__loading">
+    <div class="bdlrkit-mm__skeleton-title"></div>
+    <div class="bdlrkit-mm__skeleton-row"></div>
+  </div>
+</div>
+
+{{ 'mix-match.css' | asset_url | stylesheet_tag }}
+<script src="{{ 'mix-match.js' | asset_url }}" defer></script>
+
+{% schema %}
+{
+  "name": "Mix & match bundle",
+  "target": "section",
+  "templates": ["product"],
+  "settings": [
+    {
+      "type": "text",
+      "id": "add_item_text",
+      "label": "Add item button text",
+      "default": "Add"
+    },
+    {
+      "type": "text",
+      "id": "sold_out_text",
+      "label": "Sold out text",
+      "default": "Sold out"
+    },
+    {
+      "type": "checkbox",
+      "id": "redirect_to_cart",
+      "label": "Go to cart after adding",
+      "default": true
+    },
+    {
+      "type": "header",
+      "content": "Spacing"
+    },
+    {
+      "type": "range",
+      "id": "margin_top",
+      "label": "Top margin",
+      "min": 0,
+      "max": 60,
+      "step": 4,
+      "default": 16,
+      "unit": "px"
+    },
+    {
+      "type": "range",
+      "id": "margin_bottom",
+      "label": "Bottom margin",
+      "min": 0,
+      "max": 60,
+      "step": 4,
+      "default": 16,
+      "unit": "px"
+    }
+  ]
+}
+{% endschema %}

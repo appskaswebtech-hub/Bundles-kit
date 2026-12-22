@@ -1,0 +1,196 @@
+/* ═══════════════════════════════════════════
+   Bundler – Quantity Breaks Widget
+   Matches the Bundler reference UI exactly
+   ═══════════════════════════════════════════ */
+
+/* ── Loading skeleton ── */
+.bdlrkit-bundler-qb__loading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0;
+}
+.bdlrkit-bundler-qb__skeleton-title {
+  height: 14px;
+  width: 60%;
+  margin: 0 auto 4px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #eee 25%, #f5f5f5 50%, #eee 75%);
+  background-size: 200% 100%;
+  animation: bundler-shimmer 1.4s ease infinite;
+}
+.bdlrkit-bundler-qb__skeleton-row {
+  height: 48px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #eee 25%, #f5f5f5 50%, #eee 75%);
+  background-size: 200% 100%;
+  animation: bundler-shimmer 1.4s ease infinite;
+}
+@keyframes bundler-shimmer {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* ── Hide skeleton once widget loads ── */
+.bdlrkit-bundler-qb--loaded .bdlrkit-bundler-qb__loading {
+  display: none;
+}
+
+/* ── Title row with decorative lines ── */
+.bdlrkit-bundler-qb__title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1.8px;
+  text-transform: uppercase;
+  color: var(--bundler-text);
+}
+/* .bdlrkit-bundler-qb__title::before,
+.bdlrkit-bundler-qb__title::after {
+  content: '';
+  flex: 0 0 36px;
+  height: 1px;
+  background: var(--bundler-border);
+} */
+
+/* ── Option rows ── */
+.bdlrkit-bundler-qb__options {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.bdlrkit-bundler-qb__option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1.5px solid var(--bundler-border);
+  border-radius: 10px;
+  margin-bottom: 6px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+  background: #acdffd29;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.bdlrkit-bundler-qb__option:last-child {
+  margin-bottom: 0;
+}
+.bdlrkit-bundler-qb__option:hover {
+  /* border-color: var(--bundler-primary); */
+}
+
+/* Selected state */
+.bdlrkit-bundler-qb__option--selected {
+  /* border-color: var(--bundler-primary); */
+  /* background: var(--bundler-selected-bg); */
+  /* box-shadow: 0 0 0 1px var(--bundler-primary); */
+}
+
+/* ── Radio circle ── */
+.bdlrkit-bundler-qb__radio {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--bundler-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.15s ease;
+}
+.bdlrkit-bundler-qb__option--selected .bdlrkit-bundler-qb__radio {
+  border-color: var(--bundler-primary);
+}
+.bdlrkit-bundler-qb__radio-inner {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--bundler-primary);
+  transform: scale(0);
+  transition: transform 0.15s ease;
+}
+.bdlrkit-bundler-qb__option--selected .bdlrkit-bundler-qb__radio-inner {
+  transform: scale(1);
+}
+
+/* ── Label ── */
+.bdlrkit-bundler-qb__label {
+  flex: 1;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--bundler-text);
+   font-weight: 600;
+}
+/* .bdlrkit-bundler-qb__option--selected .bdlrkit-bundler-qb__label {
+  font-weight: 600;
+} */
+
+/* ── Price column ── */
+.bdlrkit-bundler-qb__prices {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+/* Savings badge */
+.bdlrkit-bundler-qb__badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--bundler-badge-bg);
+  color: var(--bundler-badge-text);
+  margin-bottom: 2px;
+  white-space: nowrap;
+}
+
+/* Current price */
+.bdlrkit-bundler-qb__price {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--bundler-text);
+  white-space: nowrap;
+}
+
+/* Original (struck through) price */
+.bdlrkit-bundler-qb__original {
+  font-size: 12px;
+  color: var(--bundler-original);
+  text-decoration: line-through;
+  white-space: nowrap;
+}
+
+/* ── Hidden state (no bundles) ── */
+.bdlrkit-bundler-qb--hidden {
+  display: none;
+}
+
+/* ── Responsive ── */
+@media (max-width: 480px) {
+  .bdlrkit-bundler-qb__option {
+    padding: 12px 12px;
+    gap: 10px;
+  }
+  .bdlrkit-bundler-qb__title {
+    font-size: 11px;
+    letter-spacing: 1.2px;
+  }
+  .bdlrkit-bundler-qb__label {
+    font-size: 13px;
+  }
+  .bdlrkit-bundler-qb__price {
+    font-size: 14px;
+  }
+}

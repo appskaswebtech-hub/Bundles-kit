@@ -1,0 +1,29 @@
+# Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
+
+client_id = "a3aa8d85dc57292573912c7f2f598398"
+name = "Bundle kit"
+application_url = "https://example.com"
+embedded = true
+
+[access_scopes]
+# Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
+scopes = "read_discounts,read_draft_orders,read_fulfillments,read_inventory,read_order_edits,read_orders,read_products,write_discounts,write_draft_orders,write_fulfillments,write_inventory,write_order_edits,write_orders,write_products,write_publications,write_cart_transforms,write_files"
+optional_scopes = [ ]
+use_legacy_install_flow = false
+
+[auth]
+redirect_urls = [ ]
+
+[app_proxy]
+url = "https://combat-bush-helpful-pressing.trycloudflare.com"
+subpath = "bundler"
+prefix = "apps"
+
+[network_access]
+allowed_sources = []
+
+[webhooks]
+api_version = "2026-07"
+
+[build]
+automatically_update_urls_on_dev = true

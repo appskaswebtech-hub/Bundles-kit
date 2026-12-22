@@ -1,0 +1,41 @@
+{% comment %}
+  Bundler ─ Bundle shortcode widget (App block)
+  Merchants add this via: Theme Editor → any template → Add block / section →
+  Apps → "Bundle shortcode widget", then paste the shortcode from the app.
+  Rendered by bundle-shortcode.js (shared with the "Bundle shortcode" app embed).
+{% endcomment %}
+
+<div
+  class="bdlrkit-sc-block"
+  data-bundlekit-shortcode="{{ block.settings.shortcode | strip | escape }}"
+  {{ block.shopify_attributes }}
+></div>
+
+<script>
+  {%- comment -%} The app embed, when enabled, sets its own settings later in the page and wins. {%- endcomment -%}
+  window.BundleKitShortcode = window.BundleKitShortcode || {
+    proxyPath: "/apps/bundler",
+    moneyFormat: {{ 123456789 | money | strip_html | json }},
+    currencySymbol: {{ cart.currency.symbol | json }}
+  };
+</script>
+{{ 'bundle-shortcode.css' | asset_url | stylesheet_tag }}
+{{ 'mix-match.css' | asset_url | stylesheet_tag }}
+<script src="{{ 'mix-match.js' | asset_url }}" defer></script>
+<script src="{{ 'bundle-shortcode.js' | asset_url }}" defer></script>
+
+{% schema %}
+{
+  "name": "Bundle shortcode widget",
+  "target": "section",
+  "settings": [
+    {
+      "type": "text",
+      "id": "shortcode",
+      "label": "Bundle shortcode",
+      "placeholder": "[bundlekit id=\"...\"]",
+      "info": "Copy the shortcode from the bundle's page in the Bundler app (Bundle shortcode → Get shortcode)."
+    }
+  ]
+}
+{% endschema %}

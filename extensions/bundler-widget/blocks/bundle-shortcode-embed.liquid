@@ -1,0 +1,52 @@
+{% comment %}
+  Bundler ─ Bundle shortcode (App embed)
+  Merchants enable this via: Theme Editor → App embeds → "Bundle shortcode".
+  Replaces [bundlekit id="..."] anywhere in the page (pages, blog posts,
+  Custom Liquid / Rich text sections) with the bundle widget.
+{% endcomment %}
+
+<script>
+  window.BundleKitShortcode = {
+    proxyPath: "/apps/bundler",
+    moneyFormat: {{ 123456789 | money | strip_html | json }},
+    currencySymbol: {{ cart.currency.symbol | json }},
+    addToCartText: {{ block.settings.add_to_cart_text | default: "Add to cart" | json }},
+    soldOutText: {{ block.settings.sold_out_text | default: "Sold out" | json }},
+    redirectToCart: {{ block.settings.redirect_to_cart | json }}
+  };
+</script>
+{{ 'bundle-shortcode.css' | asset_url | stylesheet_tag }}
+{{ 'mix-match.css' | asset_url | stylesheet_tag }}
+<script src="{{ 'mix-match.js' | asset_url }}" defer></script>
+<script src="{{ 'bundle-shortcode.js' | asset_url }}" defer></script>
+
+{% schema %}
+{
+  "name": "Bundle shortcode",
+  "target": "body",
+  "settings": [
+    {
+      "type": "paragraph",
+      "content": "Shows bundles on any page where you paste a [bundlekit id=\"...\"] shortcode. Get the shortcode from the bundle's edit page in the app."
+    },
+    {
+      "type": "text",
+      "id": "add_to_cart_text",
+      "label": "Add to cart button text",
+      "default": "Add to cart"
+    },
+    {
+      "type": "text",
+      "id": "sold_out_text",
+      "label": "Sold out text",
+      "default": "Sold out"
+    },
+    {
+      "type": "checkbox",
+      "id": "redirect_to_cart",
+      "label": "Go to cart after adding",
+      "default": true
+    }
+  ]
+}
+{% endschema %}
