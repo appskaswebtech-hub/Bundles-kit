@@ -35,6 +35,7 @@ import {
 
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
+import { bundleSummary, bundleSummaryCount } from "../utils/bundleSummary";
 import { formatMoney } from "../utils/currency";
 import { getShopCurrency } from "../utils/shopCurrency.server";
 import { getBundleEditPath, getBundleLogoByType } from "../utils/bundleRoutes";
@@ -83,7 +84,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     where: { shop },
     orderBy: { createdAt: "desc" },
     take: 5,
-    include: { quantityBreaks: true },
+    include: { quantityBreaks: true, _count: bundleSummaryCount },
   });
 
   // Sparkline trends: real weekly cumulative bundle counts, filtered by
@@ -1030,8 +1031,7 @@ h2.Polaris-Text--root.Polaris-Text--headingSm.Polaris-Text--bold {
                               tone="subdued"
                               {...({ className: "dashboard-node-076" } as any)}
                             >
-                              {bundle.quantityBreaks.length} {bundle.name}
-                              {bundle.quantityBreaks.length !== 1 ? "" : ""}
+                              {bundleSummary(bundle)}
                             </Text>
                           </BlockStack>
                         </InlineStack>

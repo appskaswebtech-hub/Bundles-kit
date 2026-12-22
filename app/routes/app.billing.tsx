@@ -146,7 +146,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           name: selectedPlan.name,
           returnUrl: `https://${shop}/admin/apps/${process.env.SHOPIFY_API_KEY}/app/billing-return`,
           trialDays: selectedPlan.trialDays,
-          test: true,
+          test: false,
           lineItems: [
             {
               plan: {

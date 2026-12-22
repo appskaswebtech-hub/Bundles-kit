@@ -41,6 +41,7 @@ import {
 } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
+import { bundleSummary, bundleSummaryCount } from "../utils/bundleSummary";
 import { getBundleEditPath, getBundleLogoByType } from "../utils/bundleRoutes";
 import { deleteMixMatchParentProduct } from "../utils/mixMatchParentProduct.server";
 import {
@@ -89,9 +90,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       take: PAGE_SIZE,
       include: {
         quantityBreaks: true,
-        _count: {
-          select: { quantityBreaks: true, standaloneBundleItems: true },
-        },
+        _count: bundleSummaryCount,
       },
     }),
     db.bundle.count({ where }),
@@ -1883,9 +1882,7 @@ span.Polaris-Icon.Polaris-Icon--toneMagic {
 
                                       tone="subdued"
                                     >
-                                      {isStandalone
-                                        ? `${bundle._count.standaloneBundleItems} product${bundle._count.standaloneBundleItems !== 1 ? "s" : ""}`
-                                        : `${bundle.quantityBreaks.length} ${bundle.name}${bundle.quantityBreaks.length !== 1 ? "" : ""}`}
+                                      {bundleSummary(bundle)}
                                     </Text>
                                   </BlockStack>
                                 </InlineStack>
