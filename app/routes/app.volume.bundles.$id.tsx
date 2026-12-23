@@ -39,6 +39,7 @@ import { DeleteIcon, PlusIcon,ProductIcon,DeliveryIcon,OrderFulfilledIcon,SaveIc
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { activationLimitError } from "../utils/planLimit.server";
+import { bundleDeleteError } from "../utils/bundleDelete.server";
 import {
   getNameFieldError,
   NEW_BUNDLE_ID,
@@ -154,6 +155,9 @@ const editAction = async ({ params, request }: ActionFunctionArgs): Promise<Resp
 
   // DELETE BUNDLE
   if (intent === "delete") {
+    const deleteError = await bundleDeleteError(params.id!);
+    if (deleteError) return json({ success: false, error: deleteError }, { status: 409 });
+
     await db.bundle.delete({ where: { id: params.id } });
     // Sync config to discount function after delete
     try {

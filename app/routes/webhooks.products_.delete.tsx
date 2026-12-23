@@ -1,6 +1,7 @@
 import type { ActionFunctionArgs } from "@remix-run/node";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
+import { bundleDeleteError } from "../utils/bundleDelete.server";
 
 // products/delete webhook
 // When a product is deleted in Shopify, remove its ID from any bundle's
@@ -68,7 +69,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       where: { shop, shopifyProductId: { contains: deletedProductId } },
       select: { bundleId: true },
     });
-    if (standaloneMatch) {
+    if (standaloneMatch && (await bundleDeleteError(standaloneMatch.bundleId))) {
+      // It has saved orders, so the row has to stay: just take it offline.
+      await prisma.bundle.update({
+        where: { id: standaloneMatch.bundleId },
+        data: { status: "PAUSED" },
+      });
+      console.log(`[Webhook] Paused standalone bundle ${standaloneMatch.bundleId} (product deleted, but it has orders)`);
+    } else if (standaloneMatch) {
       await prisma.bundle.delete({ where: { id: standaloneMatch.bundleId } });
       console.log(`[Webhook] ✅ Deleted standalone bundle ${standaloneMatch.bundleId} (its product ${deletedProductId} was deleted in Shopify)`);
     }

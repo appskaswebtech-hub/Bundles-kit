@@ -27,6 +27,7 @@ import { DeleteIcon, PlusIcon, ProductFilledIcon } from "@shopify/polaris-icons"
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { activationLimitError } from "../utils/planLimit.server";
+import { bundleDeleteError } from "../utils/bundleDelete.server";
 import {
   getNameFieldError,
   NEW_BUNDLE_ID,
@@ -183,6 +184,9 @@ const editAction = async ({ params, request }: ActionFunctionArgs): Promise<Resp
   if (!existing) return json({ success: false, error: "Bundle not found." }, { status: 404 });
 
   if (intent === "delete") {
+    const deleteError = await bundleDeleteError(existing.id);
+    if (deleteError) return json({ success: false, error: deleteError }, { status: 409 });
+
     const parent = await db.mixMatchSettings.findUnique({
       where: { bundleId: existing.id },
       select: { parentProductId: true },
