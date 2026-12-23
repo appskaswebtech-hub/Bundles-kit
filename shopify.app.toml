@@ -50,3 +50,7 @@ redirect_urls = [ "https://bundlekit.kaswebtechsolutions.com/api/auth" ]
 url = "https://bundlekit.kaswebtechsolutions.com"
 subpath = "bundler"
 prefix = "apps"
+
+[network_access]
+allowed_navigation_hosts = []
+allowed_sources = ["https://bundlekit.kaswebtechsolutions.com"]
