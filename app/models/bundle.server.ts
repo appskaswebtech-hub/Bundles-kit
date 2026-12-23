@@ -29,7 +29,7 @@ export async function createBundle(
       name: data.name,
       title: data.title,
       bundleType: data.bundleType as any,
-      prioritySequence: data.prioritySequence || 100,
+      prioritySequence: data.prioritySequence || 1,
       status: (data.status as any) || "ACTIVE",
       showWidget: data.showWidget ?? true,
       productSelectionType: (data.productSelectionType as any) || "ALL_PRODUCTS",

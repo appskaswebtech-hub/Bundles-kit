@@ -1,6 +1,9 @@
 import type { ActionFunctionArgs } from "@remix-run/node";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
+import { getPlanByShopifyName } from "../config/plans";
+import { updateShopPlan } from "../utils/planUtils";
+import { pauseBundlesOverLimit } from "../utils/planLimit.server";
 
 // Statuses that mean the subscription is no longer billing the merchant —
 // e.g. cancelled from the Shopify admin billing page, expired, declined, or
@@ -8,7 +11,7 @@ import db from "../db.server";
 const DOWNGRADE_STATUSES = ["CANCELLED", "EXPIRED", "DECLINED", "FROZEN"];
 
 export const action = async ({ request }: ActionFunctionArgs) => {
-  const { shop, payload } = await authenticate.webhook(request);
+  const { shop, payload, admin } = await authenticate.webhook(request);
 
   try {
     const subscription = (payload as any)?.app_subscription;
@@ -34,6 +37,28 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       return new Response("OK", { status: 200 });
     }
 
+    // Switching between paid plans also cancels the old subscription. If the
+    // shop has a new active one, record that plan instead of dropping to Free.
+    if (admin) {
+      const response = await admin.graphql(
+        `#graphql
+        query { currentAppInstallation { activeSubscriptions { id name status } } }`,
+      );
+      const result: any = await response.json();
+      const installation = result?.data?.currentAppInstallation;
+      // Unknown state: fail so Shopify retries, rather than pausing by mistake.
+      if (!installation) throw new Error("Could not read active subscriptions");
+      const current = installation.activeSubscriptions.find(
+        (s: any) => s.status === "ACTIVE" && s.id !== subscriptionId,
+      );
+      const currentKey = current && getPlanByShopifyName(current.name);
+      if (currentKey) {
+        await updateShopPlan(shop, currentKey, current.id);
+        await pauseBundlesOverLimit(admin, shop, currentKey);
+        return new Response("OK", { status: 200 });
+      }
+    }
+
     await db.shopPlan.upsert({
       where: { shop },
       update: {
@@ -49,6 +74,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         status: "active",
       },
     });
+
+    // No admin = app uninstalled; its bundles are removed by that webhook.
+    if (admin) await pauseBundlesOverLimit(admin, shop, "free");
 
     console.log(
       `[Webhook] app_subscriptions/update — downgraded ${shop} to Free (subscription ${status})`,

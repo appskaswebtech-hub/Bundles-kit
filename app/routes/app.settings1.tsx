@@ -1,4 +1,6 @@
 import { useState } from "react";
+import type { LoaderFunctionArgs } from "@remix-run/node";
+import { json } from "@remix-run/node";
 import {
   InlineGrid,
   Card,
@@ -25,10 +27,21 @@ import {
   ChevronRightIcon
 } from "@shopify/polaris-icons";
 
-import { useNavigate } from "@remix-run/react";
+import { useLoaderData, useNavigate } from "@remix-run/react";
 import { arrayTooltipSearcher } from "recharts/types/state/optionsSlice";
 
+import { authenticate } from "../shopify.server";
+import { getShopPlanFromDB } from "../utils/planUtils";
+
+export const loader = async ({ request }: LoaderFunctionArgs) => {
+  const { session } = await authenticate.admin(request);
+  const plan = await getShopPlanFromDB(session.shop);
+  // Advanced is the highest plan, so there is nothing to upgrade to.
+  return json({ canUpgrade: plan.key !== "advanced" });
+};
+
 export default function Settings() {
+  const { canUpgrade } = useLoaderData<typeof loader>();
   const navigate = useNavigate();
   const [hovered, setHovered] = useState<number | null>(null);
   const settingsCards = [
@@ -680,6 +693,7 @@ Manage your bundle kit configuration
 
 {/* UPGRADE */}
 
+{canUpgrade && (
 <div className="upgrade-banner">
 
 
@@ -729,6 +743,7 @@ Upgrade Now
 
 
 </div>
+)}
 
 
 

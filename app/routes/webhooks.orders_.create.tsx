@@ -5,7 +5,7 @@ import db from "../db.server";
 
 // Titles our automatic app discount has used (current + legacy + casing variants).
 // See DISCOUNT_TITLE in app/utils/syncDiscount.server.ts
-const BUNDLE_DISCOUNT_TITLES = ["bundler quantity breaks", "quantity breaks"];
+const BUNDLE_DISCOUNT_TITLES = ["bundler quantity breaks", "quantity breaks", "bundle discount"];
 
 // Cart line properties set by the widgets — see volume-widget.js / classic-bundle.js / mix-match.js
 const BUNDLE_ID_PROPERTY = "_bundler_bundle_id";
@@ -108,14 +108,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       ...(groupProps.get(String(li.id)) ?? []),
     ];
 
-    // Find the bundle discount application, so we can isolate bundle-specific
-    // discount amounts (as opposed to unrelated discount codes on the order).
-    const discountApplications: any[] = order.discount_applications ?? [];
-    const bundleAppIndex = discountApplications.findIndex(
-      (app) =>
-        app?.type === "automatic" &&
-        BUNDLE_DISCOUNT_TITLES.includes(String(app?.title ?? "").trim().toLowerCase()),
-    );
+    // Find our discount applications, so bundle discounts can be told apart from
+    // unrelated ones on the order. The discount function labels each discount
+    // with the bundle's name, which the merchant can change.
+    const shopBundles = await db.bundle.findMany({ where: { shop }, select: { name: true } });
+    const bundleDiscountTitles = new Set([
+      ...BUNDLE_DISCOUNT_TITLES,
+      ...shopBundles.map((b) => b.name.trim().toLowerCase()),
+    ]);
+    const bundleAppIndexes = new Set<number>();
+    (order.discount_applications ?? []).forEach((app: any, index: number) => {
+      const title = String(app?.title ?? "").trim().toLowerCase();
+      if (app?.type === "automatic" && bundleDiscountTitles.has(title)) bundleAppIndexes.add(index);
+    });
 
     // Candidate bundle IDs tagged via cart line properties (quantity-break + classic widgets)
     const candidateBundleIds = new Set<string>();
@@ -176,11 +181,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       const totalPrice = unitPrice * quantity;
 
       let lineDiscount = 0;
-      if (bundleAppIndex !== -1) {
-        for (const allocation of li.discount_allocations ?? []) {
-          if (allocation.discount_application_index === bundleAppIndex) {
-            lineDiscount += parseFloat(allocation.amount ?? "0");
-          }
+      for (const allocation of li.discount_allocations ?? []) {
+        if (bundleAppIndexes.has(allocation.discount_application_index)) {
+          lineDiscount += parseFloat(allocation.amount ?? "0");
         }
       }
 

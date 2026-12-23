@@ -19,7 +19,7 @@ function resolveTemplate(str: string, qb: QuantityBreak): string {
   if (!str) return "";
   const discountUnit = qb.discountType === "PERCENTAGE" ? "%" : "$";
   return str
-    .replace(/\{\{quantity\}\}/g, String(qb.quantity))
+    .replace(/\{\{(quantity|min_value)\}\}/g, String(qb.quantity))
     .replace(/\{\{max_quantity\}\}/g, String(qb.maxQuantity || ""))
     .replace(/\{\{discount_value\}\}/g, String(qb.discountValue))
     .replace(/\{\{discount_unit\}\}/g, discountUnit);
@@ -150,7 +150,8 @@ export function WidgetPreview({
                           <span >
                             {breakItem.discountType === "PERCENTAGE"
                               ? `Save ${Math.round(calculation.savingsPercentage)}%`
-                              : breakItem.discountType === "FIXED_AMOUNT"
+                              : breakItem.discountType === "FIXED_AMOUNT" ||
+                                  breakItem.discountType === "FIXED_PRICE"
                                 ? `Save $${calculation.savings.toFixed(2)}`
                                 : `Save ${Math.round(calculation.savingsPercentage)}%`}
                           </span>

@@ -1,7 +1,7 @@
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/node";
-import { json, redirect } from "@remix-run/node";
-import { useLoaderData, useActionData, useNavigate, useSubmit } from "@remix-run/react";
-import { useEffect, useState } from "react";
+import type { LoaderFunctionArgs } from "@remix-run/node";
+import { json } from "@remix-run/node";
+import { useLoaderData, useNavigate } from "@remix-run/react";
+import { useState } from "react";
 import {
   Page,
   Layout,
@@ -13,192 +13,16 @@ import {
   InlineGrid,
   Button,
   Badge,
-  Banner,
   EmptyState,
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
-import db from "../db.server";
-import { syncBundleConfigToDiscount } from "../utils/syncDiscount.server";
 import { canAddBundle } from "../utils/planUtils";
-import { Prisma } from "@prisma/client";
+import { getNewBundlePath } from "../utils/bundleRoutes";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
   const access = await canAddBundle(session.shop);
   return json({ access });
-};
-
-export const action = async ({ request }: ActionFunctionArgs) => {
-  const { session, admin } = await authenticate.admin(request);
-  const shop = session.shop;
-  const formData = await request.formData();
-  const bundleType = formData.get("bundleType") as string;
-
-  const access = await canAddBundle(shop);
-  if (!access.canAdd) {
-    return json(
-      {
-        error: `You've reached the ${access.planLabel} plan limit of ${access.limit} bundle${access.limit === 1 ? "" : "s"}. Upgrade your plan to create more bundles.`,
-      },
-      { status: 403 },
-    );
-  }
-
-  if (bundleType === "STANDALONE_BUNDLE") {
-    const bundle = await db.bundle.create({
-      data: {
-        shop,
-        name: "Standalone bundle",
-        title: "Build your own bundle",
-        bundleType,
-        status: "ACTIVE",
-        showWidget: false,
-        standaloneBundleProduct: {
-          create: { shop },
-        },
-      },
-    });
-
-    return redirect(`/app/bundles/standalone/${bundle.id}`);
-  }
-
-  if (bundleType === "CLASSIC_BUNDLE") {
-    const bundle = await db.bundle.create({
-      data: {
-        shop,
-        name: "Classic bundle",
-        title: "Get a discount!",
-        bundleType,
-        status: "ACTIVE",
-        showWidget: true,
-        classicBundleSettings: {
-          create: { shop },
-        },
-      },
-    });
-
-    return redirect(`/app/bundles/classic/${bundle.id}`);
-  }
-
-  if (bundleType === "MIX_MATCH" || bundleType === "TIERED_MIX_MATCH") {
-    const isTiered = bundleType === "TIERED_MIX_MATCH";
-    const bundle = await db.bundle.create({
-      data: {
-        shop,
-        name: isTiered ? "Tiered mix & match" : "Mix & match",
-        title: isTiered ? "Pick more, save more!" : "Build your own bundle!",
-        bundleType,
-        status: "ACTIVE",
-        showWidget: true,
-        mixMatchSettings: {
-          create: { shop, minItems: isTiered ? 1 : 3, discountValue: isTiered ? 0 : 10 },
-        },
-        ...(isTiered && {
-          mixMatchTiers: {
-            create: [
-              { shop, quantity: 2, discountType: "PERCENTAGE", discountValue: 10, sortOrder: 0 },
-              { shop, quantity: 3, discountType: "PERCENTAGE", discountValue: 15, sortOrder: 1 },
-              { shop, quantity: 5, discountType: "PERCENTAGE", discountValue: 25, sortOrder: 2 },
-            ],
-          },
-        }),
-      },
-    });
-
-    return redirect(`/app/bundles/mixmatch/${bundle.id}`);
-  }
-
-  let bundleName = "";
-  if (bundleType == 'VOLUME_DISCOUNT'){
-    bundleName = "Volume discount";
-  }
-  else if(bundleType == 'QUANTITY_BREAKS'){
-     bundleName = "Quantity breaks";
-};
-
-let quantityBreaksData: Prisma.QuantityBreakCreateWithoutBundleInput[] = [];
-
-if (bundleName === "Quantity breaks") {
-  quantityBreaksData = [
-    {
-      shop,
-      type: "FIXED_QUANTITY",
-      quantity: 1,
-      discountType: "PERCENTAGE",
-      discountValue: 0,
-      savingsText: "",
-      description: "Buy 1",
-      sortOrder: 0,
-    },
-    {
-      shop,
-      type: "FIXED_QUANTITY",
-      quantity: 2,
-      discountType: "PERCENTAGE",
-      discountValue: 10,
-      savingsText: "Save {{discount_value}}{{discount_unit}}",
-      description: "Buy {{quantity}} and get a discount!",
-      sortOrder: 1,
-    },
-  ];
-} else if (bundleName === "Volume discount") {
-  quantityBreaksData = [
-    {
-      shop,
-      type: "FIXED_QUANTITY",
-      quantity: 2,
-      discountType: "PERCENTAGE",
-      discountValue: 10,
-      savingsText: "Save {{discount_value}}{{discount_unit}}",
-      description: "Buy {{quantity}} and get a discount!",
-      sortOrder: 1,
-    },
-  ];
-}
-  const bundle = await db.bundle.create({
-    data: {
-      shop,
-      name: bundleName,
-      title: "BUY IN BULK AND GET A DISCOUNT!",
-      bundleType,
-      status: "ACTIVE",
-      quantityBreaks: {
-        create: quantityBreaksData,},
-      discountCombination: {
-        create: {
-          shop,
-          productDiscounts: true,
-          orderDiscounts: true,
-          shippingDiscounts: true,
-        },
-      },
-      widgetSettings: {
-        create: {
-          shop,
-          colors: JSON.stringify({
-            primary: "#5C6AC4",
-            secondary: "#47C1BF",
-            accent: "#00848E",
-          }),
-        },
-      },
-    },
-  });
-
-  // ✅ Sync config to discount function after create
-  await syncBundleConfigToDiscount(admin, shop);
-
-if (bundleType === "VOLUME_DISCOUNT") {
-  return redirect(`/app/volume/bundles/${bundle.id}`);
-}
-
-else if (bundleType === "QUANTITY_BREAKS") {
-  return redirect(`/app/bundles/${bundle.id}`);
-}
-
-else {
-  return redirect(`/app/bundles/${bundle.id}`);
-}
 };
 
 const BUNDLE_TYPES = [
@@ -282,20 +106,13 @@ const BUNDLE_TYPES = [
 
 export default function BundlesNew() {
   const navigate = useNavigate();
-  const submit = useSubmit();
   const { access } = useLoaderData<typeof loader>();
-  const actionData = useActionData<typeof action>();
   const [selected, setSelected] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (actionData?.error) setSelected(null);
-  }, [actionData]);
 
   const handleSelect = (bundleType: string) => {
     setSelected(bundleType);
-    const formData = new FormData();
-    formData.set("bundleType", bundleType);
-    submit(formData, { method: "post" });
+    // Nothing is created here — the bundle is created when it is first saved.
+    navigate(getNewBundlePath(bundleType));
   };
 
   if (!access.canAdd) {
@@ -326,11 +143,6 @@ export default function BundlesNew() {
       title="Select the bundle type which suits you best"
       backAction={{ content: "Back", onAction: () => navigate("/app/bundles") }}
     >
-      {actionData?.error && (
-        <Box paddingBlockEnd="400">
-          <Banner tone="warning" title={actionData.error} />
-        </Box>
-      )}
       <InlineGrid columns={3} gap="400">
         {BUNDLE_TYPES.map((bt) => (
           <Card key={bt.type}>

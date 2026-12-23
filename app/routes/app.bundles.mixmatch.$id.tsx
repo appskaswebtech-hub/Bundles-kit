@@ -26,7 +26,14 @@ import {
 import { DeleteIcon, PlusIcon, ProductFilledIcon } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { useBundleBackAction } from "../utils/bundleRoutes";
+import { activationLimitError } from "../utils/planLimit.server";
+import {
+  getNameFieldError,
+  NEW_BUNDLE_ID,
+  useBundleBackAction,
+  useOpenCreatedBundle,
+} from "../utils/bundleRoutes";
+import { createThenSave, newBundleDraft, rejectBundleName } from "../utils/newBundle.server";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { MixMatchWidgetPreview } from "../components/MixMatchWidgetPreview";
 import { syncBundleConfigToDiscount, deleteShopifyDiscount } from "../utils/syncDiscount.server";
@@ -72,7 +79,8 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
   const shop = session.shop;
   const { activePlan } = await checkAppAccess(admin, billing);
 
-  const bundle = await db.bundle.findFirst({
+  const isNew = params.id === NEW_BUNDLE_ID;
+  const saved = isNew ? null : await db.bundle.findFirst({
     where: { id: params.id, shop, bundleType: { in: MIX_MATCH_TYPES } },
     include: {
       mixMatchSettings: true,
@@ -80,6 +88,14 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
       mixMatchTiers: { orderBy: { sortOrder: "asc" } },
     },
   });
+
+  // Not saved yet: the editor opens with starting values, nothing is stored.
+  const bundle = isNew
+    ? ((await newBundleDraft(
+        shop,
+        new URL(request.url).searchParams.get("type") === "TIERED_MIX_MATCH" ? "TIERED_MIX_MATCH" : "MIX_MATCH",
+      )) as unknown as NonNullable<typeof saved>)
+    : saved;
 
   if (!bundle) throw new Response("Bundle not found", { status: 404 });
 
@@ -139,17 +155,11 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
 // ──────────────────────────────────────────────
 // ACTION
 // ──────────────────────────────────────────────
-export const action = async ({ params, request }: ActionFunctionArgs) => {
+const editAction = async ({ params, request }: ActionFunctionArgs): Promise<Response> => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
   const formData = await request.formData();
   const intent = formData.get("intent") as string;
-
-  const existing = await db.bundle.findFirst({
-    where: { id: params.id, shop, bundleType: { in: MIX_MATCH_TYPES } },
-    select: { id: true, bundleType: true },
-  });
-  if (!existing) return json({ success: false, error: "Bundle not found." }, { status: 404 });
 
   // Bundle line image — only uploads and returns the URL; it is stored on Save.
   if (intent === "uploadImage") {
@@ -165,6 +175,12 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
       return json({ imageUrl: null, error: message }, { status: 400 });
     }
   }
+
+  const existing = await db.bundle.findFirst({
+    where: { id: params.id, shop, bundleType: { in: MIX_MATCH_TYPES } },
+    select: { id: true, bundleType: true },
+  });
+  if (!existing) return json({ success: false, error: "Bundle not found." }, { status: 404 });
 
   if (intent === "delete") {
     const parent = await db.mixMatchSettings.findUnique({
@@ -194,6 +210,8 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   if (intent === "save") {
     try {
       const data = JSON.parse(formData.get("data") as string);
+      const nameRejected = await rejectBundleName(shop, data.name, existing.id);
+      if (nameRejected) return nameRejected;
       // bundleType is fixed at creation — never trust the client for it.
       data.bundleType = existing.bundleType;
 
@@ -207,14 +225,19 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
         select: { bundleImageUrl: true },
       });
 
+      if (data.status === "ACTIVE") {
+        const limitError = await activationLimitError(shop, [existing.id]);
+        if (limitError) return json({ success: false, error: limitError }, { status: 403 });
+      }
+
       await db.bundle.update({
         where: { id: existing.id },
         data: {
-          name: data.name,
+          name: data.name.trim(),
           title: data.title,
           status: data.status,
           showWidget: data.showWidget,
-          prioritySequence: parseInt(data.prioritySequence) || 100,
+          prioritySequence: parseInt(data.prioritySequence) || 1,
           shortcode: buildShortcode(existing.id),
         },
       });
@@ -300,13 +323,26 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   return json({ error: "Unknown intent" }, { status: 400 });
 };
 
+export const action = (args: ActionFunctionArgs) =>
+  args.params.id === NEW_BUNDLE_ID
+    ? createThenSave(args, MIX_MATCH_TYPES, editAction)
+    : editAction(args);
+
 // ──────────────────────────────────────────────
 // COMPONENT
 // ──────────────────────────────────────────────
 export default function MixMatchBundleEdit() {
   const { bundle, itemsData, shortcode, shortcodeAllowed } = useLoaderData<typeof loader>();
-  const actionData = useActionData<{ success?: boolean; error?: string; warning?: string }>();
+  const actionData = useActionData<{
+    success?: boolean;
+    error?: string;
+    warning?: string;
+    createdPath?: string;
+    nameError?: { name: string; message: string };
+  }>();
+  useOpenCreatedBundle(actionData);
   const backAction = useBundleBackAction();
+  const isNew = bundle.id === NEW_BUNDLE_ID;
   const submit = useSubmit();
   const navigation = useNavigation();
   const isSaving = navigation.state === "submitting";
@@ -327,7 +363,8 @@ export default function MixMatchBundleEdit() {
 
   const [name, setName] = useState(bundle.name);
   const [title, setTitle] = useState(bundle.title);
-  const [status, setStatus] = useState(bundle.status);
+  // Older bundles may still be saved as DRAFT: show them as Paused.
+  const [status, setStatus] = useState(bundle.status === "ACTIVE" ? "ACTIVE" : "PAUSED");
   const [showWidget, setShowWidget] = useState(bundle.showWidget);
   const [prioritySequence, setPrioritySequence] = useState(String(bundle.prioritySequence));
   const [description, setDescription] = useState(s?.description || "");
@@ -528,7 +565,6 @@ export default function MixMatchBundleEdit() {
   const statusOptions = [
     { label: "Active", value: "ACTIVE" },
     { label: "Paused", value: "PAUSED" },
-    { label: "Draft", value: "DRAFT" },
   ];
 
   const showWidgetOptions = [
@@ -545,7 +581,7 @@ export default function MixMatchBundleEdit() {
         loading: isSaving,
         onAction: handleSave,
       }}
-      secondaryActions={[
+      secondaryActions={isNew ? [] : [
         {
           content: "Delete",
           destructive: true,
@@ -576,6 +612,7 @@ export default function MixMatchBundleEdit() {
                 <TextField
                   label="Bundle name"
                   value={name}
+                  error={getNameFieldError(actionData, name)}
                   onChange={setName}
                   helpText="Bundle name will be displayed in checkout."
                   autoComplete="off"
@@ -910,7 +947,8 @@ export default function MixMatchBundleEdit() {
               </BlockStack>
             </Card>
 
-            {/* Placement */}
+            {/* Placement — the shortcode needs the saved bundle's id */}
+            {!isNew && (
             <Card>
               <BlockStack gap="300">
                 <Text as="h2" variant="headingMd">
@@ -942,6 +980,7 @@ export default function MixMatchBundleEdit() {
                 </InlineStack>
               </BlockStack>
             </Card>
+            )}
 
             {/* Bundle settings */}
             <Card>

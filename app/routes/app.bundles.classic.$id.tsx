@@ -22,7 +22,14 @@ import {
 import { DeleteIcon, PlusIcon, ProductFilledIcon } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { useBundleBackAction } from "../utils/bundleRoutes";
+import { activationLimitError } from "../utils/planLimit.server";
+import {
+  getNameFieldError,
+  NEW_BUNDLE_ID,
+  useBundleBackAction,
+  useOpenCreatedBundle,
+} from "../utils/bundleRoutes";
+import { createThenSave, newBundleDraft, rejectBundleName } from "../utils/newBundle.server";
 import { calcBundleTotal } from "../utils/bundlePricing";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { ClassicBundleWidgetPreview } from "../components/ClassicBundleWidgetPreview";
@@ -36,13 +43,22 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
 
-  const bundle = await db.bundle.findFirst({
+  const isNew = params.id === NEW_BUNDLE_ID;
+  const saved = isNew ? null : await db.bundle.findFirst({
     where: { id: params.id, shop, bundleType: "CLASSIC_BUNDLE" },
     include: {
       classicBundleSettings: true,
       classicBundleItems: { orderBy: { sortOrder: "asc" } },
     },
   });
+
+  // Not saved yet: the editor opens with starting values, nothing is stored.
+  const bundle = isNew
+    ? ((await newBundleDraft(
+        shop,
+        "CLASSIC_BUNDLE",
+      )) as unknown as NonNullable<typeof saved>)
+    : saved;
 
   if (!bundle) throw new Response("Bundle not found", { status: 404 });
 
@@ -98,7 +114,7 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
 // ──────────────────────────────────────────────
 // ACTION
 // ──────────────────────────────────────────────
-export const action = async ({ params, request }: ActionFunctionArgs) => {
+const editAction = async ({ params, request }: ActionFunctionArgs): Promise<Response> => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
   const formData = await request.formData();
@@ -127,20 +143,27 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   if (intent === "save") {
     try {
       const data = JSON.parse(formData.get("data") as string);
+      const nameRejected = await rejectBundleName(shop, data.name, params.id!);
+      if (nameRejected) return nameRejected;
 
       // A bundle needs at least 2 products — reject before anything is written.
       if (!hasEnoughBundleProducts(data.items)) {
         return json({ success: false, error: MIN_BUNDLE_PRODUCTS_MESSAGE }, { status: 400 });
       }
 
+      if (data.status === "ACTIVE") {
+        const limitError = await activationLimitError(shop, [params.id!]);
+        if (limitError) return json({ success: false, error: limitError }, { status: 403 });
+      }
+
       await db.bundle.update({
         where: { id: params.id },
         data: {
-          name: data.name,
+          name: data.name.trim(),
           title: data.title,
           status: data.status,
           showWidget: data.showWidget,
-          prioritySequence: parseInt(data.prioritySequence) || 100,
+          prioritySequence: parseInt(data.prioritySequence) || 1,
         },
       });
 
@@ -199,14 +222,26 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   return json({ error: "Unknown intent" }, { status: 400 });
 };
 
+export const action = (args: ActionFunctionArgs) =>
+  args.params.id === NEW_BUNDLE_ID
+    ? createThenSave(args, ["CLASSIC_BUNDLE"], editAction)
+    : editAction(args);
+
 // ──────────────────────────────────────────────
 // COMPONENT
 // ──────────────────────────────────────────────
 export default function ClassicBundleEdit() {
   const { bundle, itemsData } = useLoaderData<typeof loader>();
-  const actionData = useActionData<{ success?: boolean; error?: string }>();
+  const actionData = useActionData<{
+    success?: boolean;
+    error?: string;
+    createdPath?: string;
+    nameError?: { name: string; message: string };
+  }>();
+  useOpenCreatedBundle(actionData);
   const navigate = useNavigate();
   const backAction = useBundleBackAction();
+  const isNew = bundle.id === NEW_BUNDLE_ID;
   const submit = useSubmit();
   const navigation = useNavigation();
   const isSaving = navigation.state === "submitting";
@@ -223,7 +258,8 @@ export default function ClassicBundleEdit() {
 
   const [name, setName] = useState(bundle.name);
   const [title, setTitle] = useState(bundle.title);
-  const [status, setStatus] = useState(bundle.status);
+  // Older bundles may still be saved as DRAFT: show them as Paused.
+  const [status, setStatus] = useState(bundle.status === "ACTIVE" ? "ACTIVE" : "PAUSED");
   const [showWidget, setShowWidget] = useState(bundle.showWidget);
   const [prioritySequence, setPrioritySequence] = useState(String(bundle.prioritySequence));
   const [description, setDescription] = useState(bundle.classicBundleSettings?.description || "");
@@ -340,7 +376,6 @@ export default function ClassicBundleEdit() {
   const statusOptions = [
     { label: "Active", value: "ACTIVE" },
     { label: "Paused", value: "PAUSED" },
-    { label: "Draft", value: "DRAFT" },
   ];
 
   const showWidgetOptions = [
@@ -357,7 +392,7 @@ export default function ClassicBundleEdit() {
         loading: isSaving,
         onAction: handleSave,
       }}
-      secondaryActions={[
+      secondaryActions={isNew ? [] : [
         {
           content: "Delete",
           destructive: true,
@@ -386,6 +421,7 @@ export default function ClassicBundleEdit() {
                 <TextField
                   label="Bundle name"
                   value={name}
+                  error={getNameFieldError(actionData, name)}
                   onChange={setName}
                   helpText="Bundle name will be displayed in checkout."
                   autoComplete="off"

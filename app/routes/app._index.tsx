@@ -34,10 +34,13 @@ import {
 } from "@shopify/polaris-icons";
 
 import { authenticate } from "../shopify.server";
+import { BundlePlanBadge } from "../components/BundlePlanBadge";
+import { getBundlePlans } from "../utils/bundlePlan.server";
 import db from "../db.server";
 import { bundleSummary, bundleSummaryCount } from "../utils/bundleSummary";
 import { formatMoney } from "../utils/currency";
 import { getShopCurrency } from "../utils/shopCurrency.server";
+import { getShopPlanFromDB } from "../utils/planUtils";
 import { getBundleEditPath, getBundleLogoByType } from "../utils/bundleRoutes";
 
 function toNumber(value: unknown): number {
@@ -70,6 +73,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const shop = session.shop;
 
   const shopCurrency = await getShopCurrency(admin, shop);
+  const plan = await getShopPlanFromDB(shop);
 
   // Proceed with loading the normal data for the dashboard
   const totalBundles = await db.bundle.count({ where: { shop } });
@@ -77,7 +81,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     where: { shop, status: "ACTIVE" },
   });
   const pausedBundles = await db.bundle.count({
-    where: { shop, status: "PAUSED" },
+    where: { shop, status: { not: "ACTIVE" } },
   });
 
   const recentBundles = await db.bundle.findMany({
@@ -98,7 +102,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     bundlesForTrend.filter((b) => b.status === "ACTIVE"),
   );
   const pausedTrend = cumulativeWeeklyTrend(
-    bundlesForTrend.filter((b) => b.status === "PAUSED"),
+    bundlesForTrend.filter((b) => b.status !== "ACTIVE"),
   );
 
   // Bundle Performance + Top Performing Bundle, scoped to the current
@@ -121,7 +125,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       id: true,
       totalPrice: true,
       shopifyCreatedAt: true,
-      bundleOrders: { select: { bundleId: true, bundleRevenue: true } },
+      bundleOrders: {
+        select: { bundleId: true, bundleRevenue: true, bundleDiscount: true },
+      },
     },
     orderBy: { shopifyCreatedAt: "asc" },
   });
@@ -182,7 +188,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     return { value: Math.round(cumulative * 100) / 100 };
   });
 
-  // Top performing bundle this month, ranked by revenue.
+  // Top performing bundle this month, ranked by revenue after bundle discounts.
   const bundleTotals = new Map<
     string,
     { revenue: number; orderIds: Set<string> }
@@ -193,7 +199,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         revenue: 0,
         orderIds: new Set<string>(),
       };
-      entry.revenue += toNumber(bo.bundleRevenue);
+      entry.revenue += toNumber(bo.bundleRevenue) - toNumber(bo.bundleDiscount);
       entry.orderIds.add(order.id);
       bundleTotals.set(bo.bundleId, entry);
     }
@@ -236,6 +242,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     performanceChartData,
     topBundle,
     shopCurrency,
+    // Advanced is the highest plan, so there is nothing to upgrade to.
+    canUpgrade: plan.key !== "advanced",
+    bundlePlans: await getBundlePlans(admin, shop, recentBundles),
   });
 };
 
@@ -280,6 +289,8 @@ export default function Index() {
     performanceChartData,
     topBundle,
     shopCurrency,
+    canUpgrade,
+    bundlePlans,
   } = data;
   const navigate = useNavigate();
   const formatCurrency = (value: number) => formatMoney(value, shopCurrency);
@@ -978,9 +989,14 @@ h2.Polaris-Text--root.Polaris-Text--headingSm.Polaris-Text--bold {
                         blockAlign="center"
                         {...({ className: "dashboard-node-070" } as any)}
                       >
+                        {/* Fixed-width name column, so the plan badges line up */}
+                        <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+                        <div style={{ width: "min(300px, 50vw)", overflowWrap: "anywhere" }}>
                         <InlineStack
                           gap="300"
                           blockAlign="center"
+                          align="start"
+                          wrap={false}
                           {...({ className: "dashboard-node-071" } as any)}
                         >
                           <Box
@@ -1035,6 +1051,9 @@ h2.Polaris-Text--root.Polaris-Text--headingSm.Polaris-Text--bold {
                             </Text>
                           </BlockStack>
                         </InlineStack>
+                        </div>
+                        <BundlePlanBadge plan={bundlePlans[bundle.id]} />
+                        </div>
 
                         <InlineStack
                           gap="300"
@@ -1045,14 +1064,12 @@ h2.Polaris-Text--root.Polaris-Text--headingSm.Polaris-Text--bold {
                             tone={
                               bundle.status === "ACTIVE"
                                 ? "success"
-                                : bundle.status === "PAUSED"
-                                  ? "warning"
-                                  : "info"
+                                : "warning"
                             }
 
                             {...({ className: "dashboard-node-078" } as any)}
                           >
-                            {bundle.status}
+                            {bundle.status === "ACTIVE" ? "ACTIVE" : "PAUSED"}
                           </Badge>
 
                           <InlineStack
@@ -1270,7 +1287,7 @@ h2.Polaris-Text--root.Polaris-Text--headingSm.Polaris-Text--bold {
                       </InlineStack>
                     </BlockStack>
 
-                    {/* Conversion Rate */}
+                    {/* Bundle order rate */}
 
                     <BlockStack
                       gap="100"
@@ -1282,7 +1299,7 @@ h2.Polaris-Text--root.Polaris-Text--headingSm.Polaris-Text--bold {
                         tone="subdued"
                         {...({ className: "dashboard-node-106" } as any)}
                       >
-                        Conversion Rate
+                        Bundle Order Rate
                       </Text>
 
                       <InlineStack
@@ -1867,6 +1884,7 @@ h2.Polaris-Text--root.Polaris-Text--headingSm.Polaris-Text--bold {
           </InlineGrid>
         </Box>
 
+        {canUpgrade && (
         <Box
           paddingBlockStart="600"
           {...({ className: "dashboard-node-176" } as any)}
@@ -2004,6 +2022,7 @@ h2.Polaris-Text--root.Polaris-Text--headingSm.Polaris-Text--bold {
             </div>
           </BlockStack>
         </Box>
+        )}
 
         {/* =============19.10.2026==Recommand apps================= */}
         <Box paddingBlockStart="600">

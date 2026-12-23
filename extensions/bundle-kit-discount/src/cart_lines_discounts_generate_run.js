@@ -107,7 +107,7 @@ export function cartLinesDiscountsGenerateRun(input) {
   for (const bundleId of Object.keys(config.bundles)) {
     const bundle = config.bundles[bundleId];
     if (bundle.type !== 'CLASSIC_BUNDLE') continue;
-    candidates.push(...matchClassicBundle(bundle, groupsByProduct, currencyRate));
+    candidates.push(...matchClassicBundle(bundleId, bundle, groupsByProduct, currencyRate));
   }
 
   // ── Pass 2: quantity breaks ──
@@ -135,7 +135,7 @@ export function cartLinesDiscountsGenerateRun(input) {
  * Finds how many complete sets of a classic bundle are present in the cart
  * and builds discount candidates for the products that make it up.
  */
-function matchClassicBundle(bundle, groupsByProduct, currencyRate) {
+function matchClassicBundle(bundleId, bundle, groupsByProduct, currencyRate) {
   const items = bundle.items || [];
   if (items.length < 2 || !(bundle.discountValue > 0)) return [];
 
@@ -153,7 +153,14 @@ function matchClassicBundle(bundle, groupsByProduct, currencyRate) {
   const perItem = [];
   let bundleOriginalTotal = 0;
   for (const item of items) {
-    const entries = groupsByProduct.get(item.productId) || [];
+    // Lines added by this bundle's own widget first, then untagged lines, and
+    // only then lines another widget added — so a "Buy 4" line isn't broken up
+    // while this bundle's own line is available.
+    const rank = ({ line }) =>
+      line.bundleId?.value === bundleId ? 0 : line.bundleId?.value ? 2 : 1;
+    const entries = [...(groupsByProduct.get(item.productId) || [])].sort(
+      (a, b) => rank(a) - rank(b),
+    );
     let toAllocate = item.quantity * bundleSets;
     const targets = [];
     let totalOriginal = 0;
@@ -363,7 +370,7 @@ function matchQuantityBreaks(config, entries, currencyRate) {
     }
     // ALL_PRODUCTS → applies to everything
 
-    applicableBundles.push(bundle);
+    applicableBundles.push({ ...bundle, id: bundleId });
   }
 
   if (applicableBundles.length === 0) return [];
@@ -372,6 +379,10 @@ function matchQuantityBreaks(config, entries, currencyRate) {
   // Every line on its own first, so one line's tier never takes units from
   // another line (cart order would then decide who gets which discount).
   for (const entry of entries) {
+    // The bundle the customer picked in the widget wins over any other bundle
+    // that also covers this product, so they pay the price they were shown.
+    const picked = applicableBundles.filter((b) => b.id === entry.line.bundleId?.value);
+    if (picked.length) candidates.push(...allocateBreaks(picked, [entry], currencyRate));
     candidates.push(...allocateBreaks(applicableBundles, [entry], currencyRate));
   }
   // Then whatever is left over, pooled (e.g. two variants with 1 unit each).
@@ -408,11 +419,18 @@ function allocateBreaks(applicableBundles, entries, currencyRate) {
 
     if (!bestDiscount || bestDiscount.quantity <= 0) break;
 
-    // Allocate this tier's quantity across the group's remaining lines.
+    // A quantity range covers every unit up to its max; a fixed break covers
+    // exactly its own quantity.
+    const units = Math.min(
+      remainingQty,
+      Math.max(bestDiscount.quantity, bestDiscount.maxQuantity || 0),
+    );
+
+    // Allocate those units across the group's remaining lines.
     const targets = [];
     let fixedPriceTotal = 0;
     let tierOriginalTotal = 0;
-    let toAllocate = bestDiscount.quantity;
+    let toAllocate = units;
 
     for (const entry of entries) {
       if (toAllocate <= 0) break;
@@ -456,12 +474,12 @@ function allocateBreaks(applicableBundles, entries, currencyRate) {
       value = { fixedAmount: { amount: round2(bestDiscount.discountValue * currencyRate) } };
     } else if (bestDiscount.discountType === 'FIXED_PRICE') {
       if (fixedPriceTotal <= 0) {
-        remainingQty -= bestDiscount.quantity;
+        remainingQty -= units;
         continue;
       }
       value = { fixedAmount: { amount: fixedPriceTotal } };
     } else {
-      remainingQty -= bestDiscount.quantity;
+      remainingQty -= units;
       continue;
     }
 
@@ -471,7 +489,7 @@ function allocateBreaks(applicableBundles, entries, currencyRate) {
       value: value,
     });
 
-    remainingQty -= bestDiscount.quantity;
+    remainingQty -= units;
   }
 
   return candidates;

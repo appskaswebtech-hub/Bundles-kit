@@ -65,11 +65,15 @@ export function formatSavingsText(
 ): string {
   let text = template;
 
-  // Replace discount value
-  text = text.replace(/\{\{discount_value\}\}/g, discountValue.toString());
+  // Replace discount value. A fixed price is what each item costs, not the
+  // saving, so show the real saving (same as the storefront widgets).
+  const value = discountType === "FIXED_PRICE"
+    ? calculation.savings.toFixed(2).replace(/\.00$/, "")
+    : discountValue.toString();
+  text = text.replace(/\{\{discount_value\}\}/g, value);
 
   // Replace discount unit
-  const unit = discountType === "PERCENTAGE" ? "%" : "";
+  const unit = discountType === "PERCENTAGE" ? "%" : "$";
   text = text.replace(/\{\{discount_unit\}\}/g, unit);
 
   // Replace savings amount

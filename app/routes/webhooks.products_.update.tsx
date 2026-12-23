@@ -1,6 +1,8 @@
 import type { ActionFunctionArgs } from "@remix-run/node";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
+import { activationLimitError } from "../utils/planLimit.server";
+import { syncStandaloneBundleStatus } from "../utils/syncStandaloneBundleProduct.server";
 // products/update webhook
 // Quantity-break / classic bundles need no sync: the discount function reads
 // live product data at checkout. Mix & match pools store each product's
@@ -8,7 +10,7 @@ import prisma from "../db.server";
 // handle, title and image in step with the product.
 export const action = async ({ request }: ActionFunctionArgs) => {
   try {
-    const { topic, shop, payload } = await authenticate.webhook(request);
+    const { topic, shop, payload, admin } = await authenticate.webhook(request);
    
     const productId = payload?.id != null ? String(payload.id) : null;
       
@@ -25,7 +27,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       });
       if (standaloneMatch) {
         const rawStatus = (payload?.status || "").toLowerCase();
-        const newStatus = rawStatus === "draft" ? "DRAFT" : "ACTIVE";
+        // Shopify has no "PAUSED": a draft product means the bundle is paused.
+        const newStatus = rawStatus === "draft" ? "PAUSED" : "ACTIVE";
+        if (newStatus === "ACTIVE" && (await activationLimitError(shop, [standaloneMatch.bundleId]))) {
+          // Over the plan limit: keep the bundle off and unpublish its product again.
+          if (admin) await syncStandaloneBundleStatus(admin, shop, [standaloneMatch.bundleId]);
+          return new Response("OK", { status: 200 });
+        }
         await prisma.bundle.update({
           where: { id: standaloneMatch.bundleId },
           data: {

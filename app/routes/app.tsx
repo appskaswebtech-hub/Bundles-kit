@@ -22,11 +22,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const dbPlan = await getShopPlanFromDB(session.shop);
   const hasPlan = hasAccess || dbPlan.key != null;
 
-  return { apiKey: process.env.SHOPIFY_API_KEY || "", hasPlan };
+  return {
+    apiKey: process.env.SHOPIFY_API_KEY || "",
+    hasPlan,
+    isAdvanced: dbPlan.key === "advanced",
+  };
 };
 
 export default function App() {
-  const { apiKey, hasPlan } = useLoaderData<typeof loader>();
+  const { apiKey, hasPlan, isAdvanced } = useLoaderData<typeof loader>();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -40,7 +44,7 @@ export default function App() {
         <Link to="/app/bundles">Bundles</Link>
         <Link to="/app/analytics">Analytics</Link>
         <Link to="/app/settings1">Settings</Link>
-        <Link to="/app/billing">Upgrade to Plans</Link>
+        <Link to="/app/billing">{isAdvanced ? "Plans" : "Upgrade to Plans"}</Link>
       </NavMenu>
 
       <Outlet />

@@ -23,7 +23,14 @@ import {
 import { DeleteIcon, PlusIcon, ProductFilledIcon } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { useBundleBackAction } from "../utils/bundleRoutes";
+import { activationLimitError } from "../utils/planLimit.server";
+import {
+  getNameFieldError,
+  NEW_BUNDLE_ID,
+  useBundleBackAction,
+  useOpenCreatedBundle,
+} from "../utils/bundleRoutes";
+import { createThenSave, newBundleDraft, rejectBundleName } from "../utils/newBundle.server";
 import { syncStandaloneBundleProduct, syncStandaloneBundleStatus, deleteStandaloneBundleProduct } from "../utils/syncStandaloneBundleProduct.server";
 import { calcBundleTotal } from "../utils/bundlePricing";
 import {
@@ -40,13 +47,22 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
 
-  const bundle = await db.bundle.findFirst({
+  const isNew = params.id === NEW_BUNDLE_ID;
+  const saved = isNew ? null : await db.bundle.findFirst({
     where: { id: params.id, shop, bundleType: "STANDALONE_BUNDLE" },
     include: {
       standaloneBundleProduct: true,
       standaloneBundleItems: { orderBy: { sortOrder: "asc" } },
     },
   });
+
+  // Not saved yet: the editor opens with starting values, nothing is stored.
+  const bundle = isNew
+    ? ((await newBundleDraft(
+        shop,
+        "STANDALONE_BUNDLE",
+      )) as unknown as NonNullable<typeof saved>)
+    : saved;
 
   if (!bundle) throw new Response("Bundle not found", { status: 404 });
 
@@ -104,7 +120,7 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
 // ──────────────────────────────────────────────
 // ACTION
 // ──────────────────────────────────────────────
-export const action = async ({ params, request }: ActionFunctionArgs) => {
+const editAction = async ({ params, request }: ActionFunctionArgs): Promise<Response> => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
   const formData = await request.formData();
@@ -124,6 +140,8 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   if (intent === "save") {
     try {
       const data = JSON.parse(formData.get("data") as string);
+      const nameRejected = await rejectBundleName(shop, data.name, params.id!);
+      if (nameRejected) return nameRejected;
 
       // A standalone bundle needs at least 1 product — reject before anything is
       // written or synced to Shopify.
@@ -131,10 +149,15 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
         return json({ success: false, error: MIN_PRODUCTS_MESSAGE }, { status: 400 });
       }
 
+      if (data.status === "ACTIVE") {
+        const limitError = await activationLimitError(shop, [params.id!]);
+        if (limitError) return json({ success: false, error: limitError }, { status: 403 });
+      }
+
       await db.bundle.update({
         where: { id: params.id },
         data: {
-          name: data.name,
+          name: data.name.trim(),
           title: data.title,
           status: data.status,
           unlistedOnShopify: !!data.unlisted,
@@ -201,14 +224,27 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   return json({ error: "Unknown intent" }, { status: 400 });
 };
 
+export const action = (args: ActionFunctionArgs) =>
+  args.params.id === NEW_BUNDLE_ID
+    ? createThenSave(args, ["STANDALONE_BUNDLE"], editAction)
+    : editAction(args);
+
 // ──────────────────────────────────────────────
 // COMPONENT
 // ──────────────────────────────────────────────
 export default function StandaloneBundleEdit() {
   const { bundle, itemsData, shop } = useLoaderData<typeof loader>();
-  const actionData = useActionData<{ success?: boolean; error?: string; warning?: string }>();
+  const actionData = useActionData<{
+    success?: boolean;
+    error?: string;
+    warning?: string;
+    createdPath?: string;
+    nameError?: { name: string; message: string };
+  }>();
+  useOpenCreatedBundle(actionData);
   const navigate = useNavigate();
   const backAction = useBundleBackAction();
+  const isNew = bundle.id === NEW_BUNDLE_ID;
   const submit = useSubmit();
   const navigation = useNavigation();
   const isSaving = navigation.state === "submitting";
@@ -227,7 +263,8 @@ export default function StandaloneBundleEdit() {
 
   const [name, setName] = useState(bundle.name);
   const [title, setTitle] = useState(bundle.title);
-  const [status, setStatus] = useState(bundle.status);
+  // Older bundles may still be saved as DRAFT: show them as Paused.
+  const [status, setStatus] = useState(bundle.status === "ACTIVE" ? "ACTIVE" : "PAUSED");
   const [unlisted, setUnlisted] = useState<boolean>(bundle.unlistedOnShopify ?? false);
   const [description, setDescription] = useState(bundle.standaloneBundleProduct?.description || "");
   const [discountType, setDiscountType] = useState(bundle.standaloneBundleProduct?.discountType || "PERCENTAGE");
@@ -334,7 +371,6 @@ export default function StandaloneBundleEdit() {
   const statusOptions = [
     { label: "Active", value: "ACTIVE" },
     { label: "Paused", value: "PAUSED" },
-    { label: "Draft", value: "DRAFT" }, 
   ];
 
   return (
@@ -346,7 +382,7 @@ export default function StandaloneBundleEdit() {
         loading: isSaving,
         onAction: handleSave,
       }}
-      secondaryActions={[
+      secondaryActions={isNew ? [] : [
         {
           content: "Delete",
           destructive: true,
@@ -373,6 +409,7 @@ export default function StandaloneBundleEdit() {
                 <TextField
                   label="Bundle name"
                   value={name}
+                  error={getNameFieldError(actionData, name)}
                   onChange={setName}
                   helpText="Used to identify this bundle in your admin and at checkout."
                   autoComplete="off"
@@ -390,7 +427,7 @@ export default function StandaloneBundleEdit() {
                     options={statusOptions}
                     value={status}
                     onChange={setStatus}
-                    helpText="Draft or Paused bundles are not reachable on the storefront."
+                    helpText="Paused bundles are not reachable on the storefront."
                   />
                    
                 </InlineGrid>

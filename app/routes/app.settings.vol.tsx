@@ -27,6 +27,7 @@ import {
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
+import { getShopPlanFromDB } from "../utils/planUtils";
 
 interface SettingsForm {
   primary_color: string;
@@ -88,7 +89,7 @@ return json({
     brandingRemoved: false,
   },
   shop: session.shop,
-  planName: shopRecord.planName,
+  isAdvanced: (await getShopPlanFromDB(session.shop)).key === "advanced",
 });
 };
 
@@ -520,7 +521,7 @@ function LivePreview({ form }: { form: SettingsForm }) {
 // ─── COMPONENT ────────────────────────────────────────────────────────────────
 
 export default function Settings() {
-  const { settings, shop, planName, widgetType } = useLoaderData<typeof loader>();
+  const { settings, shop, isAdvanced, widgetType } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const submit = useSubmit();
   const navigation = useNavigation();
@@ -823,27 +824,27 @@ const ICONS = {
                           <span className="qb-chip"><Ico d={ICONS.shield} /></span>
                           <Text variant="headingMd" as="h2">Branding</Text>
                         </div>
-                        <Badge tone={planName === "premium" ? "success" : "warning"}>
-                          {planName === "premium" ? "Premium" : "Free Plan"}
+                        <Badge tone={isAdvanced ? "success" : "warning"}>
+                          {isAdvanced ? "Advanced" : "Advanced plan"}
                         </Badge>
                       </InlineStack>
                       <Divider />
 
-                      {planName !== "premium" && (
+                      {!isAdvanced && (
                         <Banner tone="warning">
                           <Text as="p" variant="bodyMd">
                             Remove "Powered by BundleKit" branding by upgrading
-                            to Premium or emailing{" "}
+                            to Advanced or emailing{" "}
                             <strong>verify@bundler.app</strong>.
                           </Text>
                         </Banner>
                       )}
 
-                      <div className="qb-locked-soft" style={{ opacity: planName === "premium" ? 1 : 0.5 }}>
+                      <div className="qb-locked-soft" style={{ opacity: isAdvanced ? 1 : 0.5 }}>
                         <Checkbox
                           label="Remove 'Powered by BundleKit' branding"
-                          checked={planName === "premium" ? form.brandingRemoved : false}
-                          disabled={planName !== "premium"}
+                          checked={isAdvanced ? form.brandingRemoved : false}
+                          disabled={!isAdvanced}
                           onChange={(val) =>
                             setForm((prev) => ({ ...prev, brandingRemoved: val }))
                           }
@@ -851,7 +852,7 @@ const ICONS = {
                         />
                       </div>
 
-                      {planName !== "premium" && (
+                      {!isAdvanced && (
                         <Button variant="primary" tone="success" fullWidth>
                           Upgrade to Remove Branding
                         </Button>

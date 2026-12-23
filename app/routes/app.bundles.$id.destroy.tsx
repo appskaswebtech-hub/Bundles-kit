@@ -104,7 +104,7 @@ export default function BundleDestroy() {
 
   const statusTone: Record<string, "success" | "attention" | "critical"> = {
     ACTIVE: "success",
-    DRAFT: "attention",
+    PAUSED: "attention",
     ARCHIVED: "critical",
   };
 
@@ -146,7 +146,9 @@ export default function BundleDestroy() {
                   </Text>
                 )}
               </BlockStack>
-              <Badge tone={statusTone[bundle.status]}>{bundle.status}</Badge>
+              <Badge tone={statusTone[bundle.status] ?? "attention"}>
+                {bundle.status === "ACTIVE" ? "ACTIVE" : "PAUSED"}
+              </Badge>
             </InlineStack>
 
             <Divider />

@@ -38,7 +38,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       classicBundleItems: { orderBy: { sortOrder: "asc" } },
       ...mixMatchInclude,
     },
-    orderBy: { prioritySequence: "asc" },
+    // Same priority: the newest bundle is shown.
+    orderBy: [{ prioritySequence: "asc" }, { createdAt: "desc" }],
   });
 
   const matchingBundles = bundles.filter((bundle) => {

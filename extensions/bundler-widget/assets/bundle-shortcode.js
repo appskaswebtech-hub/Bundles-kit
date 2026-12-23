@@ -92,8 +92,19 @@
     return str
       .replace(/\{\{discount_value\}\}/g, value)
       .replace(/\{\{discount_unit\}\}/g, isPercent ? '%' : (config.currencySymbol || '$'))
-      .replace(/\{\{quantity\}\}/g, qb.quantity)
+      .replace(/\{\{(quantity|min_value)\}\}/g, qb.quantity)
       .replace(/\{\{max_quantity\}\}/g, qb.maxQuantity || '');
+  }
+
+  // Savings badge text. A "fixed price per item" value is what each item costs,
+  // not what the customer saves, so show the real saving (none = no badge).
+  function savingsText(qb, prices) {
+    if (!(qb.discountValue > 0)) return '';
+    if (qb.discountType !== 'FIXED_PRICE') return template(qb.savingsText, qb);
+    var saved = (prices.original || 0) - prices.final;
+    if (saved < 0.005) return '';
+    var value = saved.toFixed(2).replace(/\.00$/, '');
+    return template((qb.savingsText || '').replace(/\{\{discount_value\}\}/g, value), qb);
   }
 
   function applyColors(root, colors) {
@@ -373,7 +384,7 @@
       var out = '';
       breaks.forEach(function (qb, idx) {
         var prices = calcPrice(basePrice, qb.quantity, qb.discountType, qb.discountValue);
-        var savings = qb.discountValue > 0 ? template(qb.savingsText, qb) : '';
+        var savings = savingsText(qb, prices);
         var selected = idx === selectedIdx;
         out +=
           '<div class="bdlrkit-sc__option' + (selected ? ' bdlrkit-sc__option--selected' : '') + '"' +

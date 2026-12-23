@@ -40,7 +40,10 @@ import {
   ClockIcon,
 } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
+import { BundlePlanBadge } from "../components/BundlePlanBadge";
+import { getBundlePlans } from "../utils/bundlePlan.server";
 import db from "../db.server";
+import { activationLimitError } from "../utils/planLimit.server";
 import { bundleSummary, bundleSummaryCount } from "../utils/bundleSummary";
 import { getBundleEditPath, getBundleLogoByType } from "../utils/bundleRoutes";
 import { deleteMixMatchParentProduct } from "../utils/mixMatchParentProduct.server";
@@ -71,7 +74,7 @@ async function syncDiscountAfterChange(admin: any, shop: string) {
 const PAGE_SIZE = 10;
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { session } = await authenticate.admin(request);
+  const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
   const url = new URL(request.url);
   const search = url.searchParams.get("search") || "";
@@ -96,7 +99,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     db.bundle.count({ where }),
   ]);
 
-  return json({ bundles, total, page, search });
+  const bundlePlans = await getBundlePlans(admin, shop, bundles);
+
+  return json({ bundles, total, page, search, bundlePlans });
 };
 
 const STANDALONE_STATUS_WARNING =
@@ -116,6 +121,9 @@ type BundleActionData = {
     }[];
   }[];
 };
+
+const limitReached = (warning: string) =>
+  json<BundleActionData>({ success: false, deletedCount: 0, blockedBundles: [], warning });
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
@@ -254,6 +262,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       where: { id, shop: session.shop },
     });
     if (bundle) {
+      const limitError =
+        bundle.status === "ACTIVE" ? null : await activationLimitError(session.shop, [id]);
+      if (limitError) return limitReached(limitError);
+
       await db.bundle.update({
         where: { id },
         data: { status: bundle.status === "ACTIVE" ? "PAUSED" : "ACTIVE" },
@@ -278,6 +290,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (intent === "bulkStatus") {
     const ids = JSON.parse(formData.get("ids") as string) as string[];
     const status = formData.get("status") as string; // "ACTIVE" ya "PAUSED"
+
+    if (status === "ACTIVE") {
+      const limitError = await activationLimitError(session.shop, ids);
+      if (limitError) return limitReached(limitError);
+    }
 
     await db.bundle.updateMany({
       where: {
@@ -311,7 +328,7 @@ export default function BundlesList() {
   // const { bundles, total, page, search } = useLoaderData<typeof loader>();
 
   const data = useLoaderData<typeof loader>();
-  const { bundles, total, page, search } = data;
+  const { bundles, total, page, search, bundlePlans } = data;
   const actionData = useActionData<typeof action>();
   const navigate = useNavigate();
   const submit = useSubmit();
@@ -361,7 +378,7 @@ export default function BundlesList() {
   };
 
   const visibleBundles = bundles.filter(
-    (b: any) => statusFilter === "ALL" || b.status === statusFilter,
+    (b: any) => statusFilter === "ALL" || (b.status === "ACTIVE" ? "ACTIVE" : "PAUSED") === statusFilter,
   );
 
   const handleSearch = useCallback(() => {
@@ -1885,6 +1902,8 @@ span.Polaris-Icon.Polaris-Icon--toneMagic {
                                       {bundleSummary(bundle)}
                                     </Text>
                                   </BlockStack>
+
+                                  <BundlePlanBadge plan={bundlePlans[bundle.id]} />
                                 </InlineStack>
 
                                 <InlineStack gap="150" blockAlign="center">
@@ -1892,9 +1911,7 @@ span.Polaris-Icon.Polaris-Icon--toneMagic {
                                     background={
                                       bundle.status === "ACTIVE"
                                         ? "bg-fill-success"
-                                        : bundle.status === "PAUSED"
-                                          ? "bg-fill-warning"
-                                          : "bg-fill-secondary"
+                                        : "bg-fill-warning"
                                     }
 
                                     borderRadius="full"
@@ -1909,9 +1926,7 @@ span.Polaris-Icon.Polaris-Icon--toneMagic {
                                   <Text as="span" variant="bodySm">
                                     {bundle.status === "ACTIVE"
                                       ? "Active"
-                                      : bundle.status === "PAUSED"
-                                        ? "Paused"
-                                        : "Draft"}
+                                      : "Paused"}
                                   </Text>
                                 </InlineStack>
 

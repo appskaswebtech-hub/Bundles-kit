@@ -11,6 +11,7 @@ import { Page, Spinner, BlockStack, Text, Banner } from "@shopify/polaris";
 import { authenticate }                from "../shopify.server";
 import { PLANS, getPlanByShopifyName }  from "../config/plans";
 import { updateShopPlan }              from "../utils/planUtils";
+import { pauseBundlesOverLimit }       from "../utils/planLimit.server";
 
 // ─── Types ────────────────────────────────────────────────────
 interface ActiveSubscription {
@@ -72,6 +73,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
       if (planKey) {
         await updateShopPlan(shop, planKey, activeSub.id);
+        // e.g. Advanced → Pro: Pro allows fewer active bundles.
+        await pauseBundlesOverLimit(admin, shop, planKey);
       }
 
       console.log(`[billing-return] ✅ Plan updated → ${planKey} for ${shop}`);

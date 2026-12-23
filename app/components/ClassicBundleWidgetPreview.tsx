@@ -1,4 +1,5 @@
-import { Text, BlockStack, InlineStack } from "@shopify/polaris";
+import { Fragment } from "react";
+import { Text, BlockStack } from "@shopify/polaris";
 import { calcBundleTotal } from "../utils/bundlePricing";
 
 interface ClassicBundleItem {
@@ -72,6 +73,11 @@ export function ClassicBundleWidgetPreview({
   //     ? resolveTotalTemplate(totalPriceTemplate, formatMoney(subtotal), formatMoney(final))
   //     : `Total: ${formatMoney(final)}`;
 
+  // The preview card is narrow: up to three products share one row, more wrap.
+  const compact = items.length > 2;
+  const imageSize = compact ? 60 : 88;
+  const plusSize = compact ? 20 : 28;
+
    const totalLine =  formatMoney(subtotal);
    const totalLine1 =  formatMoney(final);
 
@@ -99,8 +105,9 @@ export function ClassicBundleWidgetPreview({
             display: "flex",
             alignItems: "flex-start",
             justifyContent: "center",
-            gap: "0",
-            marginTop: "12px",
+            flexWrap: "wrap",
+            rowGap: "12px",
+            margin: compact ? "12px -10px 0" : "12px 0 0",
           }}
         >
           {items.map((item, idx) => {
@@ -109,32 +116,41 @@ export function ClassicBundleWidgetPreview({
             const hasSavings = itemDiscounted < itemOriginal - 0.005;
 
             return (
-              <div key={item.productId} style={{ display: "flex", alignItems: "center" }}>
+              <Fragment key={item.productId}>
                 {idx > 0 && (
                   <div
                     style={{
-                      width: "28px",
-                      height: "28px",
+                      width: `${plusSize}px`,
+                      height: `${plusSize}px`,
                       borderRadius: "50%",
                       background: "#1f8f4e",
                       color: "#fff",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
-                      fontSize: "16px",
+                      fontSize: compact ? "13px" : "16px",
                       fontWeight: 700,
-                      margin: "0 4px",
+                      // Centered on the product image, not the whole column.
+                      margin: `${(imageSize - plusSize) / 2}px 2px 0`,
                       flexShrink: 0,
                     }}
                   >
                     +
                   </div>
                 )}
-                <div style={{ textAlign: "center", width: "120px" }}>
+                <div
+                  style={{
+                    textAlign: "center",
+                    flex: `1 1 ${compact ? 68 : 90}px`,
+                    minWidth: 0,
+                    maxWidth: "120px",
+                    overflowWrap: "break-word",
+                  }}
+                >
                   <div
                     style={{
-                      width: "96px",
-                      height: "96px",
+                      width: `${imageSize}px`,
+                      height: `${imageSize}px`,
                       margin: "0 auto 8px",
                       borderRadius: "8px",
                       overflow: "hidden",
@@ -164,7 +180,7 @@ export function ClassicBundleWidgetPreview({
                     </Text>
                   </div>
                 </div>
-              </div>
+              </Fragment>
             );
           })}
         </div>

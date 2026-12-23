@@ -41,7 +41,16 @@ import {
 import { DeleteIcon, PlusIcon,ProductFilledIcon,StatusActiveIcon  } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { useBundleBackAction } from "../utils/bundleRoutes";
+import { activationLimitError } from "../utils/planLimit.server";
+import {
+  getNameFieldError,
+  NEW_BUNDLE_ID,
+  useBundleBackAction,
+  useOpenCreatedBundle,
+} from "../utils/bundleRoutes";
+import { createThenSave, newBundleDraft, rejectBundleName } from "../utils/newBundle.server";
+import { discountValueField } from "../utils/discountField";
+import { firstQuantityRangeError, lastQuantity, quantityRangeError } from "../utils/quantityRange";
 import { checkAppAccess } from "../utils/checkAccess.server";
 import { WidgetPreview } from "../components/WidgetPreview";
 import { syncBundleConfigToDiscount, deleteShopifyDiscount } from "../utils/syncDiscount.server";
@@ -64,7 +73,8 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
   // Get current plan for feature gating
   const { activePlan } = await checkAppAccess(admin, billing);
 
-  const bundle = await db.bundle.findFirst({
+  const isNew = params.id === NEW_BUNDLE_ID;
+  const saved = isNew ? null : await db.bundle.findFirst({
     where: { id: params.id, shop },
     include: {
       quantityBreaks: { orderBy: { sortOrder: "asc" } },
@@ -72,6 +82,14 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
       widgetSettings: true,
     },
   });
+
+  // Not saved yet: the editor opens with starting values, nothing is stored.
+  const bundle = isNew
+    ? ((await newBundleDraft(
+        shop,
+        "QUANTITY_BREAKS",
+      )) as unknown as NonNullable<typeof saved>)
+    : saved;
 
   if (!bundle) throw new Response("Bundle not found", { status: 404 });
 
@@ -136,7 +154,7 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
 // ──────────────────────────────────────────────
 // ACTION — NOW SYNCS TO SHOPIFY FUNCTION
 // ──────────────────────────────────────────────
-export const action = async ({ params, request }: ActionFunctionArgs) => {
+const editAction = async ({ params, request }: ActionFunctionArgs): Promise<Response> => {
   const { session, admin, billing } = await authenticate.admin(request);
   const shop = session.shop;
   const formData = await request.formData();
@@ -180,16 +198,25 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   if (intent === "save") {
   try {
     const data = JSON.parse(formData.get("data") as string);
+    const nameRejected = await rejectBundleName(shop, data.name, params.id!);
+    if (nameRejected) return nameRejected;
+    const rangeError = firstQuantityRangeError(data.quantityBreaks);
+    if (rangeError) return json({ success: false, error: rangeError }, { status: 400 });
    
+    if (data.status === "ACTIVE") {
+      const limitError = await activationLimitError(shop, [params.id!]);
+      if (limitError) return json({ success: false, error: limitError }, { status: 403 });
+    }
+
     // Update bundle
     await db.bundle.update({
       where: { id: params.id },
       data: {
-        name: data.name,
+        name: data.name.trim(),
         title: data.title,
         status: data.status,
         showWidget: data.showWidget,
-        prioritySequence: parseInt(data.prioritySequence) || 100,
+        prioritySequence: parseInt(data.prioritySequence) || 1,
         productSelectionType: data.productSelectionType,
         selectedProductIds: data.selectedProductIds || null,
         applyOnSubscriptions: data.applyOnSubscriptions,
@@ -308,6 +335,11 @@ update: {
   return json({ error: "Unknown intent" }, { status: 400 });
 };
 
+export const action = (args: ActionFunctionArgs) =>
+  args.params.id === NEW_BUNDLE_ID
+    ? createThenSave(args, ["QUANTITY_BREAKS"], editAction)
+    : editAction(args);
+
 
 
 // ──────────────────────────────────────────────
@@ -332,9 +364,16 @@ export default function BundleEdit() {
   
   const { bundle, selectedProductsData, activePlan, bundleSubscriptionSettings, shortcodeAllowed } = useLoaderData<typeof loader>();
   const isAdvanced = activePlan === "advanced";
-  const actionData = useActionData<{ success?: boolean; error?: string }>();
+  const actionData = useActionData<{
+    success?: boolean;
+    error?: string;
+    createdPath?: string;
+    nameError?: { name: string; message: string };
+  }>();
+  useOpenCreatedBundle(actionData);
   const navigate = useNavigate();
   const backAction = useBundleBackAction();
+  const isNew = bundle.id === NEW_BUNDLE_ID;
   const submit = useSubmit();
   const navigation = useNavigation();
   const isSaving = navigation.state === "submitting";
@@ -457,7 +496,8 @@ const removeProduct = (id: string) => {
   // ─── Form State ───
   const [name, setName] = useState(bundle.name);
   const [title, setTitle] = useState(bundle.title);
-  const [status, setStatus] = useState(bundle.status);
+  // Older bundles may still be saved as DRAFT: show them as Paused.
+  const [status, setStatus] = useState(bundle.status === "ACTIVE" ? "ACTIVE" : "PAUSED");
   const [showWidget, setShowWidget] = useState(bundle.showWidget);
   const [prioritySequence, setPrioritySequence] = useState(String(bundle.prioritySequence));
   const [productSelectionType, setProductSelectionType] = useState(bundle.productSelectionType);
@@ -505,7 +545,7 @@ const removeProduct = (id: string) => {
 
   const addBreak = useCallback(() => {
     setQuantityBreaks((prev: any[]) => {
-      const nextQty = prev.length > 0 ? Math.max(...prev.map((b: any) => b.quantity)) + 1 : 1;
+      const nextQty = prev.length > 0 ? Math.max(...prev.map(lastQuantity)) + 1 : 1;
       const lastDiscount = prev.length > 0 ? (prev[prev.length - 1].discountValue || 0) : 0;
       const nextDiscount = Math.min(lastDiscount + 10, 90);
       return [
@@ -569,7 +609,6 @@ const removeProduct = (id: string) => {
   const statusOptions = [
     { label: "Active", value: "ACTIVE" },
     { label: "Paused", value: "PAUSED" },
-    { label: "Draft", value: "DRAFT" },
   ];
 
   const showWidgetOptions = [
@@ -786,7 +825,7 @@ const ICONS = {
         loading: isSaving,
         onAction: handleSave,
       }}
-      secondaryActions={[
+      secondaryActions={isNew ? [] : [
         {
           content: "Delete",
           destructive: true,
@@ -818,10 +857,10 @@ const ICONS = {
                   <TextField
                     label="Bundle name"
                     value={name}
+                    error={getNameFieldError(actionData, name)}
                     onChange={setName}
                     helpText="Bundle name will be displayed in checkout."
                     autoComplete="off"
-                    readOnly
                   />
                   <TextField
                     label="Title"
@@ -1024,6 +1063,7 @@ const ICONS = {
                               label="Max quantity"
                               type="number"
                               value={String(qb.maxQuantity || "")}
+                              error={quantityRangeError(qb)}
                               onChange={(val) =>
                                 updateBreak(idx, "maxQuantity", val ? parseInt(val) : null)
                               }
@@ -1039,7 +1079,7 @@ const ICONS = {
                               onChange={(val) => updateBreak(idx, "discountType", val)}
                             />
                             <TextField
-                              label="Adjustment value"
+                              {...discountValueField(qb.discountType, qb.discountValue, qb.quantity)}
                               type="number"
                               value={String(qb.discountValue)}
                               onChange={(val) => {
@@ -1050,7 +1090,6 @@ const ICONS = {
                                   updateBreak(idx, "savingsText", "Save {{discount_value}}{{discount_unit}}");
                                 }
                               }}
-                              suffix={qb.discountType === "PERCENTAGE" ? "%" : "$"}
                               autoComplete="off"
                               disabled={idx === 0}
                             />
@@ -1280,6 +1319,7 @@ const ICONS = {
             </div>
 
             <div className="qb-section">
+              {!isNew && (
               <BundleShortcodeCard
                 bundleId={bundle.id}
                 isAdvanced={shortcodeAllowed}
@@ -1294,6 +1334,7 @@ const ICONS = {
                     : null
                 }
               />
+              )}
             </div>
           </BlockStack>
         </Layout.Section>

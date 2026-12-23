@@ -206,10 +206,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     };
 
     const buckets = new Map<string, { count: number; revenue: number }>();
-    for (let i = 0; i < days; i++) {
-      const d = new Date(startCurrent);
-      d.setDate(d.getDate() + i);
-      buckets.set(d.toISOString().slice(0, 10), { count: 0, revenue: 0 });
+    // One bucket per UTC date from the start of the period through today.
+    const lastDay = now.toISOString().slice(0, 10);
+    const day = new Date(startCurrent.toISOString().slice(0, 10));
+    while (day.toISOString().slice(0, 10) <= lastDay) {
+      buckets.set(day.toISOString().slice(0, 10), { count: 0, revenue: 0 });
+      day.setUTCDate(day.getUTCDate() + 1);
     }
     for (const order of currentOrders) {
       if (order.bundleOrders.length === 0) continue;
@@ -224,6 +226,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       label: new Date(date).toLocaleDateString("en-US", {
         month: "short",
         day: "numeric",
+        timeZone: "UTC",
       }),
       count: val.count,
       revenue: val.revenue,
@@ -293,8 +296,8 @@ const STAT_CARDS = [
   },
   {
     key: "totalConversions" as const,
-    label: "Conversions",
-    sub: "Orders with bundle discount",
+    label: "Bundle order rate",
+    sub: "Share of all orders that include a bundle",
     icon: TargetIcon,
     color: "#f59e0b",
     bg: "#fffbeb",
@@ -630,7 +633,7 @@ span.Polaris-Icon.Polaris-Icon--toneBase svg.Polaris-Icon__Svg {
                       fontSize: 13,
                     }}
                   >
-                    Unlock full revenue tracking, conversions, and activity
+                    Unlock full revenue tracking, bundle order rate, and activity
                     charts.
                   </p>
                 </div>
@@ -685,8 +688,8 @@ span.Polaris-Icon.Polaris-Icon--toneBase svg.Polaris-Icon__Svg {
                   </InlineStack>
 
                   <Text as="p" variant="bodySm" tone="subdued">
-                    Enable to start recording order data from bundle discount
-                    purchases.
+                    Enable to start recording data from your store&rsquo;s new
+                    orders.
                   </Text>
                 </BlockStack>
 
@@ -726,9 +729,13 @@ span.Polaris-Icon.Polaris-Icon--toneBase svg.Polaris-Icon__Svg {
               <Divider />
 
               <Text as="p" variant="bodySm" tone="subdued">
-                We only record order totals and discount amounts for orders
-                where a bundle discount was applied. Data is used solely to
-                power this dashboard and is never shared with third parties.
+                While this is on, we record every new order in your store, not
+                only bundle orders, so we can work out your bundle order rate.
+                We save the order number, dates, totals, discounts, tax,
+                shipping, payment and fulfillment status, and the products
+                ordered. We do not save customer names, emails or addresses.
+                Data is used solely to power your reports in this app and is
+                never shared with third parties.
               </Text>
             </BlockStack>
           </Card>

@@ -115,8 +115,19 @@
     return str
       .replace(/\{\{discount_value\}\}/g, value)
       .replace(/\{\{discount_unit\}\}/g, isPercent ? '%' : (currencySymbol || '$'))
-      .replace(/\{\{quantity\}\}/g, qb.quantity)
+      .replace(/\{\{(quantity|min_value)\}\}/g, qb.quantity)
       .replace(/\{\{max_quantity\}\}/g, qb.maxQuantity || '');
+  }
+
+  // Savings badge text. A "fixed price per item" value is what each item costs,
+  // not what the customer saves, so show the real saving (none = no badge).
+  function savingsText(qb, prices, currencySymbol) {
+    if (!(qb.discountValue > 0)) return '';
+    if (qb.discountType !== 'FIXED_PRICE') return template(qb.savingsText, qb, currencySymbol);
+    var saved = (prices.original || 0) - prices.final;
+    if (saved < 0.005) return '';
+    var value = saved.toFixed(2).replace(/\.00$/, '');
+    return template((qb.savingsText || '').replace(/\{\{discount_value\}\}/g, value), qb, currencySymbol);
   }
 
   /* ─── Render one widget instance ───────────── */
@@ -139,7 +150,9 @@
 
     breaks.forEach(function (qb, idx) {
       var prices  = calcPrice(basePrice, qb.quantity, qb.discountType, qb.discountValue);
-      var savings = qb.discountValue > 0 ? template(qb.savingsText, qb, currencySymbol) : '';
+      var savings = savingsText(qb, prices, currencySymbol);
+      // Kept (hidden) for fixed prices: another variant may have a saving.
+      var showBadge = savings || qb.discountType === 'FIXED_PRICE';
       var desc    = template(qb.description, qb, currencySymbol);
 
       html += '<div class="bdlrkit-bundler-vd__option" data-index="' + idx + '" data-qty="' + qb.quantity + '" data-break-id="' + qb.id + '" data-bundle-id="' + bundle.id + '">';
@@ -170,8 +183,8 @@
       html += '</div>';
 
       // 🔹 BADGE BELOW
-      if (savings) {
-        html += '<span class="bdlrkit-bundler-vd__badge"'
+      if (showBadge) {
+        html += '<span class="bdlrkit-bundler-vd__badge"' + (savings ? '' : ' style="display:none"')
                   + ' data-index="' + idx + '"'
                   + ' data-qty="' + qb.quantity + '"'
                   + ' data-break-id="' + qb.id + '"'
@@ -725,6 +738,14 @@ function updateBundlerPrices() {
       var finalEl = option.querySelector('.bdlrkit-bundler-vd__price');
       if (finalEl) {
         finalEl.innerText = formatMoney(prices.final, symbol);
+      }
+
+      // The saving of a fixed price depends on the variant's own price
+      var badgeEl = option.querySelector('.bdlrkit-bundler-vd__badge');
+      if (badgeEl && qb.discountType === 'FIXED_PRICE') {
+        var savings = savingsText(qb, prices, symbol);
+        badgeEl.innerHTML = savings;
+        badgeEl.style.display = savings ? '' : 'none';
       }
     });
   });

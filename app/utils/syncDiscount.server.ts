@@ -101,6 +101,8 @@ async function buildBundleConfig(shop: string) {
         discountValue: qb.discountValue,
         quantity:      qb.quantity,
         freeShipping:  qb.freeShipping,
+        // Only ranges have a max: a fixed-quantity break may still store an old one.
+        ...(qb.type === "QUANTITY_RANGE" && qb.maxQuantity ? { maxQuantity: qb.maxQuantity } : {}),
       };
     }
     config.bundles[bundle.id] = {
