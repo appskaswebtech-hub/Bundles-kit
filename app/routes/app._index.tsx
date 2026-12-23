@@ -305,7 +305,8 @@ export default function Index() {
   return (
     <Page {...({ className: "dashboard-node-003" } as any)}>
       <div className="nr-dashboard dashboard-node-004">
-        <style {...({ className: "dashboard-node-005" } as any)}>{`
+        {/* Raw HTML: as a text child, the server escapes > and " and breaks these rules until hydration (page blink). */}
+        <style className="dashboard-node-005" dangerouslySetInnerHTML={{ __html: `
         /* Screenshot-match dashboard skin. Existing logic/JSX is untouched. */
         .nr-dashboard{
           --nr-purple:#6d3df5;--nr-purple-2:#8b55ff;--nr-green:#14c875;--nr-orange:#ffad0a;
@@ -466,7 +467,7 @@ h2.Polaris-Text--root.Polaris-Text--headingSm.Polaris-Text--bold {
     max-width: 160px;
 }
         }
-      `}</style>
+      ` }} />
 
         <BlockStack gap="600" {...({ className: "dashboard-node-006" } as any)}>
           <BlockStack
