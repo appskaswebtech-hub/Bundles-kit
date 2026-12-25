@@ -1,6 +1,11 @@
 import prisma from "../db.server";
 import { syncCartTransformConfig } from "./syncCartTransform.server";
 
+const DISCOUNT_TITLES = ["Bundler Quantity Breaks", "Quantity Breaks"];
+const DISCOUNT_CHECK_INTERVAL_MS = 5 * 60 * 1000;
+// shop → when its discount was last checked or synced.
+const lastDiscountCheck = new Map<string, number>();
+
 /**
  * Builds a JSON config object from all active bundles for a shop.
  * Also returns the effective combinesWith (union across all bundles).
@@ -130,6 +135,10 @@ async function buildBundleConfig(shop: string) {
  * - If discount exists → updates the metafield with new config
  */
 export async function syncBundleConfigToDiscount(admin: any, shop: string) {
+  // Shopify's search can miss a discount created seconds ago, so
+  // restoreMissingDiscount() must not look again right after a sync.
+  lastDiscountCheck.set(shop, Date.now());
+
   // Cart transform config changes with the same bundle edits (status, delete,
   // mix & match settings), so keep it in step from here.
   try {
@@ -165,7 +174,9 @@ export async function syncBundleConfigToDiscount(admin: any, shop: string) {
       { variables: { query: `title:'${title}'` } }
     );
     const json = await res.json();
-    return json?.data?.discountNodes?.nodes?.[0] ?? null;
+    // The search is not an exact match: never pick up another app's or the merchant's discount.
+    const nodes: any[] = json?.data?.discountNodes?.nodes ?? [];
+    return nodes.find((node) => node.discount?.title === title) ?? null;
   }
 
   // Search by current title first, then the old mismatched title as fallback
@@ -340,6 +351,43 @@ export async function syncBundleConfigToDiscount(admin: any, shop: string) {
       "[Bundler] Discount created:",
       createJson?.data?.discountAutomaticAppCreate?.automaticAppDiscount?.title
     );
+  }
+}
+
+/**
+ * Creates the discount again if it is gone from the store while the shop still
+ * has active bundles that need it. Runs when the app is opened. Never throws.
+ */
+export async function restoreMissingDiscount(admin: any, shop: string) {
+  if (Date.now() - (lastDiscountCheck.get(shop) ?? 0) < DISCOUNT_CHECK_INTERVAL_MS) return;
+  lastDiscountCheck.set(shop, Date.now());
+
+  try {
+    // Standalone bundles are sold as their own product and need no discount.
+    const needsDiscount = await prisma.bundle.count({
+      where: { shop, status: "ACTIVE", bundleType: { not: "STANDALONE_BUNDLE" } },
+    });
+    if (needsDiscount === 0) return;
+
+    const res = await admin.graphql(
+      `#graphql
+      query($query: String!) {
+        discountNodes(first: 20, query: $query) {
+          nodes { id discount { ... on DiscountAutomaticApp { title } } }
+        }
+      }`,
+      { variables: { query: DISCOUNT_TITLES.map((title) => `title:'${title}'`).join(" OR ") } }
+    );
+    const json = await res.json();
+    const nodes: any[] | undefined = json?.data?.discountNodes?.nodes;
+    // No clear answer from Shopify → don't risk creating a second discount.
+    if (json?.errors || !nodes) return;
+    if (nodes.some((node) => DISCOUNT_TITLES.includes(node.discount?.title))) return;
+
+    console.log(`[Bundler] Discount missing for ${shop} → creating it again`);
+    await syncBundleConfigToDiscount(admin, shop);
+  } catch (err) {
+    console.error("[Bundler] Discount check failed:", err);
   }
 }
 

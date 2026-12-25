@@ -397,7 +397,100 @@
       return (typeof live === 'number' && live > 0) ? live : basePrice;
     }
 
+    // ── Quantity ──
+    // Themes put the quantity field back to 1 by themselves: Dawn after every
+    // cart update, Horizon-based themes when they redraw the section. The
+    // field alone therefore can't be trusted. The quantity to add is the
+    // selected option's, unless the customer changed the field themselves.
+    var customerQty = null;
+    // Stops endless back and forth with a theme that keeps changing the field,
+    // e.g. because less stock is left than the option needs.
+    var MAX_QTY_RESTORES = 10;
+    var restoresLeft = MAX_QTY_RESTORES;
+
+    function getQtyInputs() {
+      var scope = root.closest('.shopify-section, product-info, section');
+      var found = scope ? scope.querySelectorAll('input[name="quantity"]') : [];
+      return Array.from(found.length ? found : document.querySelectorAll('input[name="quantity"]'));
+    }
+
+    function wantedQty() {
+      return customerQty || selectedQty;
+    }
+
+    // The product form this widget belongs to (not a quick-add of another product).
+    function getMainForm() {
+      var withForm = getQtyInputs().filter(function (input) {
+        return input.form && input.form.querySelector('[name="id"]');
+      })[0];
+      return withForm ? withForm.form : null;
+    }
+
+    function isMainVariant(variantId) {
+      var form = getMainForm();
+      var current = form ? form.querySelector('[name="id"]').value : getCurrentVariantId();
+      return !!variantId && String(variantId) === String(current);
+    }
+
+    // Quantity to send for an add-to-cart request of the given variant.
+    function resolveQty(variantId, requestedQty) {
+      if (isMainVariant(variantId)) return wantedQty();
+      return requestedQty || selectedQty;
+    }
+
+    function restoreQtyInputs() {
+      if (restoresLeft <= 0) return;
+      getQtyInputs().forEach(function (input) {
+        // Never write into a field the customer is typing in.
+        if (input === document.activeElement) return;
+        if (parseInt(input.value, 10) === wantedQty()) return;
+        restoresLeft--;
+        input.value = wantedQty();
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    }
+
+    // The theme resets the field a moment after its own request finishes.
+    function restoreQtySoon() {
+      [0, 100, 400, 1000, 2000].forEach(function (delay) {
+        setTimeout(restoreQtyInputs, delay);
+      });
+    }
+
+    // Typing in the field. isTrusted is false for events sent by scripts.
+    function onQtyTyped(e) {
+      if (!e.isTrusted || !e.target || e.target.name !== 'quantity') return;
+      if (getQtyInputs().indexOf(e.target) === -1) return;
+      customerQty = parseInt(e.target.value, 10) || null;
+    }
+    document.addEventListener('input', onQtyTyped, true);
+    document.addEventListener('change', onQtyTyped, true);
+
+    // The theme's own + / − buttons: the value changes right after a click.
+    window.addEventListener('click', function (e) {
+      if (!e.isTrusted || !e.target.closest || root.contains(e.target)) return;
+      var button = e.target.closest('button, a, [role="button"]');
+      if (!button || button.type === 'submit') return;
+      getQtyInputs().forEach(function (input) {
+        var before = parseInt(input.value, 10);
+        setTimeout(function () {
+          var after = parseInt(input.value, 10);
+          var step = parseInt(input.step, 10) || 1;
+          if (after > 0 && Math.abs(after - before) === step) customerQty = after;
+        }, 0);
+      });
+    }, true);
+
+    // Put the right quantity back before the theme reads its form.
+    window.addEventListener('submit', function (e) {
+      if (e.target && e.target === getMainForm()) restoreQtyInputs();
+    }, true);
+
     function selectOption(el) {
+      customerQty = null;
+      restoresLeft = MAX_QTY_RESTORES;
+
       // Deselect all
     
       options.forEach(function (o) {
@@ -465,19 +558,14 @@
     // Helper: add bundler properties to a cart body object
     // Different properties = Shopify creates SEPARATE cart lines
     //
-    // IMPORTANT: this does NOT force the quantity to the selected break's
-    // quantity. If the customer bumps the theme's own quantity selector
-    // above (or below) the break's quantity after picking a bundle option,
-    // that manually-chosen quantity must be the one that reaches the cart —
-    // only the tagging properties are added. The discount function matches
-    // the best break against the real line quantity server-side, so any
-    // quantity here (e.g. 4 or 2) is handled correctly on its own.
+    // The quantity comes from resolveQty(): a quantity the customer set
+    // themselves is kept, a reset made by the theme is not. The discount
+    // function matches the best break against the real line quantity
+    // server-side, so any quantity here is handled correctly on its own.
     function injectBundlerProperties(body) {
       // Single item format: { id, quantity, properties }
       if (body.id || body.quantity !== undefined) {
-        var actualQty = (body.quantity !== undefined && body.quantity !== null)
-          ? body.quantity
-          : selectedQty;
+        var actualQty = resolveQty(body.id, body.quantity);
         body.quantity = actualQty;
         if (!body.properties) body.properties = {};
         Object.assign(body.properties, {
@@ -491,9 +579,7 @@
       // Multi-item format: { items: [{ id, quantity, properties }] }
       if (Array.isArray(body.items)) {
         body.items.forEach(function (item) {
-          var itemQty = (item.quantity !== undefined && item.quantity !== null)
-            ? item.quantity
-            : selectedQty;
+          var itemQty = resolveQty(item.id, item.quantity);
           item.quantity = itemQty;
           if (!item.properties) item.properties = {};
           Object.assign(item.properties, {
@@ -517,11 +603,9 @@
     forms.forEach(function (form, i) {
       console.log('[Bundler] Intercepting form #' + i, form.action || form.className);
       form.addEventListener('submit', function (e) {
-        // Respect whatever quantity is actually in the field — the customer
-        // may have bumped it above/below the selected break after choosing
-        // an option. Only fall back to selectedQty if the field is missing/empty.
+        var idInput = form.querySelector('[name="id"]');
         var qtyInput = form.querySelector('input[name="quantity"]');
-        var actualQty = qtyInput ? (parseInt(qtyInput.value, 10) || selectedQty) : selectedQty;
+        var actualQty = resolveQty(idInput && idInput.value, qtyInput && parseInt(qtyInput.value, 10));
         console.log('[Bundler] Form submit intercepted! qty:', actualQty, 'breakId:', selectedBreakId);
         // Add hidden property fields for separate cart lines
         ensureHidden(form, 'properties[_bundler_break_id]', selectedBreakId);
@@ -544,6 +628,7 @@
     // Intercept fetch calls to /cart/add.js — override qty + inject properties
     var originalFetch = window.fetch;
     window.fetch = function (url, opts) {
+      var isMainAdd = false;
       if (typeof url === 'string' && url.includes('/cart/add')) {
         console.log('[Bundler] 🔥 Fetch intercepted:', url);
         console.log('[Bundler] Current selectedQty:', selectedQty, 'breakId:', selectedBreakId);
@@ -552,15 +637,13 @@
             if (typeof opts.body === 'string') {
               var body = JSON.parse(opts.body);
               console.log('[Bundler] Original fetch body:', JSON.stringify(body));
+              isMainAdd = [body].concat(body.items || []).some(function (item) { return isMainVariant(item.id); });
               body = injectBundlerProperties(body);
               opts.body = JSON.stringify(body);
               console.log('[Bundler] Modified fetch body:', opts.body);
             } else if (opts.body instanceof FormData) {
-              // Respect the quantity already in the FormData (reflects any
-              // manual change the customer made) instead of forcing it back
-              // to the selected break's quantity.
-              var existingQty = parseInt(opts.body.get('quantity'), 10);
-              var actualQty = existingQty || selectedQty;
+              isMainAdd = isMainVariant(opts.body.get('id'));
+              var actualQty = resolveQty(opts.body.get('id'), parseInt(opts.body.get('quantity'), 10));
               console.log('[Bundler] FormData body, setting properties for qty:', actualQty);
               opts.body.set('quantity', actualQty);
               opts.body.set('properties[_bundler_break_id]', selectedBreakId);
@@ -572,7 +655,16 @@
           console.error('[Bundler] Fetch intercept error:', e);
         }
       }
-      return originalFetch.call(this, url, opts);
+      var request = originalFetch.call(this, url, opts);
+      request.then(function (res) {
+        // Added: the next click adds the selected option again.
+        if (isMainAdd && res.ok) {
+          customerQty = null;
+          restoresLeft = MAX_QTY_RESTORES;
+        }
+        restoreQtySoon();
+      }, function () {});
+      return request;
     };
 
     // Also intercept XMLHttpRequest for older themes
@@ -585,6 +677,7 @@
     XMLHttpRequest.prototype.send = function (body) {
       if (this._bundlerUrl && this._bundlerUrl.includes('/cart/add') && body) {
         console.log('[Bundler] 🔥 XHR intercepted:', this._bundlerUrl);
+        this.addEventListener('load', restoreQtySoon);
         try {
           if (typeof body === 'string') {
             var parsed = JSON.parse(body);

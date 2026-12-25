@@ -11,6 +11,7 @@ import { authenticate } from "../shopify.server";
 import { checkAppAccess } from "../utils/checkAccess.server";
 import { getShopPlanFromDB } from "../utils/planUtils";
 import { blockSignKeys } from "../utils/numberField";
+import { restoreMissingDiscount } from "../utils/syncDiscount.server";
 
 export const links = () => [{ rel: "stylesheet", href: polarisStyles }];
 
@@ -23,6 +24,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // counts as having a plan and shouldn't be hit with the subscription gate.
   const dbPlan = await getShopPlanFromDB(session.shop);
   const hasPlan = hasAccess || dbPlan.key != null;
+
+  // Not awaited: the page shouldn't wait for this check.
+  void restoreMissingDiscount(admin, session.shop);
 
   return {
     apiKey: process.env.SHOPIFY_API_KEY || "",
