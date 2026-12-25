@@ -1,0 +1,21 @@
+.help-tip {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  margin-left: 6px;
+  vertical-align: -4px;
+  border-radius: 50%;
+  color: #75757f;
+  cursor: help;
+}
+.help-tip:hover { color: #4b22c9; }
+.help-tip:focus-visible { outline: 2px solid #4b22c9; }
+.help-tip svg { width: 18px; height: 18px; }
+
+/* The bubble itself: Polaris renders it at the end of the page. */
+.Polaris-Tooltip-TooltipOverlay,
+.Polaris-Tooltip-TooltipOverlay .Polaris-Tooltip-TooltipOverlay__Content { background: #1f1f24 !important; }
+.Polaris-Tooltip-TooltipOverlay .Polaris-Text--root { color: #fff; }
+.Polaris-Tooltip-TooltipOverlay svg path { fill: #1f1f24; stroke: none; }

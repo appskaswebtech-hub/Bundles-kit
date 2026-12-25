@@ -1,26 +1,22 @@
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "@remix-run/node";
 import { json, redirect } from "@remix-run/node";
-import { useLoaderData, useNavigate, useSubmit, useNavigation, useActionData } from "@remix-run/react";
-import { useState, useCallback, useEffect, useMemo } from "react";
+import { useLoaderData, useSubmit, useNavigation, useActionData } from "@remix-run/react";
+import { useState, useEffect, useMemo } from "react";
 import {
   Page,
-  Layout,
   Text,
-  Card,
+  Badge,
   BlockStack,
-  Box,
   InlineStack,
-  InlineGrid,
   Button,
   TextField,
   Select,
   Divider,
   Banner,
   Link,
-  Icon,
   Thumbnail,
 } from "@shopify/polaris";
-import { DeleteIcon, PlusIcon, ProductFilledIcon } from "@shopify/polaris-icons";
+import { DeleteIcon, ImageIcon, PlusIcon } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { activationLimitError } from "../utils/planLimit.server";
@@ -32,13 +28,20 @@ import {
   useOpenCreatedBundle,
 } from "../utils/bundleRoutes";
 import { createThenSave, newBundleDraft, rejectBundleName } from "../utils/newBundle.server";
-import { syncStandaloneBundleProduct, syncStandaloneBundleStatus, deleteStandaloneBundleProduct } from "../utils/syncStandaloneBundleProduct.server";
+import { findBundleProducts, syncStandaloneBundleProduct, syncStandaloneBundleStatus, deleteStandaloneBundleProduct } from "../utils/syncStandaloneBundleProduct.server";
 import { calcBundleTotal } from "../utils/bundlePricing";
 import {
   hasEnoughBundleProducts,
   MIN_STANDALONE_BUNDLE_PRODUCTS as MIN_PRODUCTS,
   MIN_STANDALONE_BUNDLE_PRODUCTS_MESSAGE as MIN_PRODUCTS_MESSAGE,
 } from "../utils/bundleValidation";
+import { atLeastOne, cleanDecimal, cleanWhole, discountError } from "../utils/numberField";
+import { formatMoney } from "../utils/currency";
+import { getShopCurrency } from "../utils/shopCurrency.server";
+import { useThemeWidget } from "../utils/themeWidget";
+import { EditorFold, EditorIcon, EDITOR_ICONS, editorCss } from "../components/BundleEditorUI";
+import { HelpTip } from "../components/HelpTip";
+import { StandaloneBundlePreview } from "../components/StandaloneBundlePreview";
 import { useAppBridge } from "@shopify/app-bridge-react";
 
 // ──────────────────────────────────────────────
@@ -115,7 +118,9 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     });
   }
 
-  return json({ bundle, itemsData, shop });
+  const shopCurrency = await getShopCurrency(admin, shop);
+
+  return json({ bundle, itemsData, shop, shopCurrency });
 };
 
 // ──────────────────────────────────────────────
@@ -151,6 +156,20 @@ const editAction = async ({ params, request }: ActionFunctionArgs): Promise<Resp
       // written or synced to Shopify.
       if (!hasEnoughBundleProducts(data.items, MIN_PRODUCTS)) {
         return json({ success: false, error: MIN_PRODUCTS_MESSAGE }, { status: 400 });
+      }
+
+      const valueError = discountError(data.discountType, data.discountValue);
+      if (valueError) return json({ success: false, error: valueError }, { status: 400 });
+
+      const bundleProductIds = await findBundleProducts(
+        admin,
+        data.items.map((item: any) => item.productId),
+      );
+      if (bundleProductIds.length > 0) {
+        return json(
+          { success: false, error: "A bundle can't be inside another bundle.", bundleProductIds },
+          { status: 400 },
+        );
       }
 
       if (data.status === "ACTIVE") {
@@ -192,7 +211,7 @@ const editAction = async ({ params, request }: ActionFunctionArgs): Promise<Resp
             variantId: item.variantId || null,
             title: item.title || null,
             imageUrl: item.image || null,
-            defaultQuantity: parseInt(item.defaultQuantity, 10) || 1,
+            defaultQuantity: atLeastOne(item.defaultQuantity),
             minQuantity: parseInt(item.minQuantity, 10) || 0,
             maxQuantity: item.maxQuantity ? parseInt(item.maxQuantity, 10) : null,
             sortOrder: idx,
@@ -237,16 +256,16 @@ export const action = (args: ActionFunctionArgs) =>
 // COMPONENT
 // ──────────────────────────────────────────────
 export default function StandaloneBundleEdit() {
-  const { bundle, itemsData, shop } = useLoaderData<typeof loader>();
+  const { bundle, itemsData, shop, shopCurrency } = useLoaderData<typeof loader>();
   const actionData = useActionData<{
     success?: boolean;
     error?: string;
     warning?: string;
     createdPath?: string;
     nameError?: { name: string; message: string };
+    bundleProductIds?: string[];
   }>();
   useOpenCreatedBundle(actionData);
-  const navigate = useNavigate();
   const backAction = useBundleBackAction();
   const isNew = bundle.id === NEW_BUNDLE_ID;
   const submit = useSubmit();
@@ -269,7 +288,6 @@ export default function StandaloneBundleEdit() {
   const [title, setTitle] = useState(bundle.title);
   // Older bundles may still be saved as DRAFT: show them as Paused.
   const [status, setStatus] = useState(bundle.status === "ACTIVE" ? "ACTIVE" : "PAUSED");
-  const [unlisted, setUnlisted] = useState<boolean>(bundle.unlistedOnShopify ?? false);
   const [description, setDescription] = useState(bundle.standaloneBundleProduct?.description || "");
   const [discountType, setDiscountType] = useState(bundle.standaloneBundleProduct?.discountType || "PERCENTAGE");
   const [discountValue, setDiscountValue] = useState(
@@ -285,6 +303,7 @@ export default function StandaloneBundleEdit() {
   const adminProductUrl = shopifyProductId
     ? `https://${shop}/admin/products/${shopifyProductId.split("/").pop()}`
     : null;
+  const contentsBlock = useThemeWidget("BUNDLE_CONTENTS");
   const storefrontProductUrl = shopifyHandle ? `https://${shop}/products/${shopifyHandle}` : null;
 
   const openProductPicker = async () => {
@@ -349,7 +368,8 @@ export default function StandaloneBundleEdit() {
         name,
         title,
         status,
-        unlisted,
+        // No longer shown: it never changed the product. Kept as it was saved.
+        unlisted: bundle.unlistedOnShopify ?? false,
         description,
         discountType,
         discountValue,
@@ -367,9 +387,9 @@ export default function StandaloneBundleEdit() {
   };
 
   const discountTypeOptions = [
-    { label: "Percentage off bundle total (%)", value: "PERCENTAGE" },
-    { label: "Fixed amount off bundle total ($)", value: "FIXED_AMOUNT" },
-    { label: "Fixed total bundle price ($)", value: "FIXED_PRICE" },
+    { label: "% off the total", value: "PERCENTAGE" },
+    { label: "$ off the total", value: "FIXED_AMOUNT" },
+    { label: "$ for the whole bundle", value: "FIXED_PRICE" },
   ];
 
   const statusOptions = [
@@ -377,9 +397,34 @@ export default function StandaloneBundleEdit() {
     { label: "Paused", value: "PAUSED" },
   ];
 
+  const savings = subtotal - final;
+  // Refused on the last save; the message goes away once they are removed.
+  const bundlesInside = items.filter((i) => actionData?.bundleProductIds?.includes(i.productId));
+  const plainDescription = description.trim();
+  const shortDescription =
+    plainDescription.length > 80 ? `${plainDescription.slice(0, 80).trim()}...` : plainDescription;
+  const valueError = discountError(discountType, discountValue);
+  // Only a hint: product prices can change, so saving stays possible.
+  const amount = parseFloat(discountValue) || 0;
+  const priceHint =
+    subtotal <= 0
+      ? null
+      : discountType === "FIXED_PRICE" && amount > subtotal
+        ? `These products cost ${formatMoney(subtotal, shopCurrency)} together, so customers would pay more for the bundle.`
+        : discountType === "FIXED_AMOUNT" && amount >= subtotal
+          ? `These products cost ${formatMoney(subtotal, shopCurrency)} together, so the bundle would be free.`
+          : null;
+
   return (
     <Page
-      title="Standalone product bundle"
+      title={isNew ? "New standalone bundle" : bundle.name}
+      titleMetadata={
+        isNew ? undefined : bundle.status === "ACTIVE" ? (
+          <Badge tone="success">Active</Badge>
+        ) : (
+          <Badge tone="attention">Paused</Badge>
+        )
+      }
       backAction={backAction}
       primaryAction={{
         content: "Save bundle",
@@ -394,245 +439,231 @@ export default function StandaloneBundleEdit() {
         },
       ]}
     >
-      <Layout>
-        <Layout.Section>
-          <BlockStack gap="400">
-            <Banner tone="info" onDismiss={() => {}}>
-              <p>
-                Saving creates (or updates) a real product in your catalog, priced at the
-                bundle's discounted total below — customers buy it like any other product.
-              </p>
-            </Banner>
+      <style dangerouslySetInnerHTML={{ __html: editorCss + pageCss }} />
+      <div className="be">
+        <BlockStack gap="400">
+          <div className="be-card be-card--pad">
+            <div className="be-two">
+              <TextField
+                label="Bundle name"
+                value={name}
+                error={getNameFieldError(actionData, name)}
+                onChange={setName}
+                helpText="Shown to you in the app"
+                autoComplete="off"
+              />
+              <TextField
+                label="Product title"
+                value={title}
+                onChange={setTitle}
+                helpText="Shown to customers as the product name"
+                autoComplete="off"
+              />
+            </div>
+          </div>
 
-            {/* General Information */}
-            <Card>
-              <BlockStack gap="400">
-                <Text as="h2" variant="headingMd">
-                  General information
-                </Text>
-                <TextField
-                  label="Bundle name"
-                  value={name}
-                  error={getNameFieldError(actionData, name)}
-                  onChange={setName}
-                  helpText="Used to identify this bundle in your admin and at checkout."
-                  autoComplete="off"
-                />
-                <InlineGrid columns={2} gap="400">
-                  <TextField
-                    label="Title"
-                    value={title}
-                    onChange={setTitle}
-                    helpText="Shown as the bundle's product title."
-                    autoComplete="off"
-                  />
-                  <Select
-                    label="Bundle status"
-                    options={statusOptions}
-                    value={status}
-                    onChange={setStatus}
-                    helpText="Paused bundles are not reachable on the storefront."
-                  />
-                   
-                </InlineGrid>
-               
-              </BlockStack>
-              <div style={{ marginTop: "16px" }}>
-  {/* Unlist product */}
-  <label className="unlist-check">
-    <input
-      className="unlist-check-in"
-      type="checkbox"
-      name="unlist-product"
-      checked={unlisted}
-      onChange={(e) => setUnlisted(e.target.checked)}
-    />
-    <span>Unlisted Product on admin</span>
-  </label>
+          <div className="be-card be-card--pad">
+            <div className="be-head">
+              <span className="be-chip"><EditorIcon d={EDITOR_ICONS.bag} /></span>
+              <div className="be-head__text">
+                <Text as="h2" variant="headingMd">Products in this bundle<HelpTip text="The products customers get inside this bundle." /></Text>
+                <Text as="p" variant="bodySm" tone="subdued">Sold together as one new product</Text>
+              </div>
+              {items.length > 0 && (
+                <Button icon={PlusIcon} onClick={openProductPicker}>Select products</Button>
+              )}
+            </div>
 
-  <p style={{ marginTop: "8px", color: "#6d7175", fontSize: "13px" }}>
-    If you want to make your standalone bundle product unlisted on the admin
-    site, use this checkbox. It will update the status of this bundle, and it
-    will no longer show on your store, while the status in the app dashboard
-    will continue to show as active.
-  </p>
-</div>
-              
-            </Card>
-             
-            
-            {/* Bundle product */}
-            <Card>
-              <BlockStack gap="400">
-                <Text as="h2" variant="headingMd">
-                  Bundle product
-                </Text>
-                {adminProductUrl ? (
-                  <Box
-                    padding="300"
-                    background="bg-surface-secondary"
-                    borderRadius="200"
-                    borderWidth="025"
-                    borderColor="border"
-                  >
-                    <InlineStack align="space-between" blockAlign="center">
-                      <Text as="span" variant="bodySm" tone="subdued">
-                        Synced to your catalog
-                      </Text>
-                      <InlineStack gap="300">
-                        <Link url={adminProductUrl} target="_blank" removeUnderline>
-                          View in admin
-                        </Link>
-                        {storefrontProductUrl && (
-                          <Link url={storefrontProductUrl} target="_blank" removeUnderline>
-                            View on storefront
-                          </Link>
-                        )}
-                      </InlineStack>
-                    </InlineStack>
-                  </Box>
-                ) : (
-                  <Text as="p" tone="subdued">
-                    The product will be created in your catalog the first time you save with
-                    at least one bundle product selected below.
+            {showProductsWarning && (
+              <Banner tone="critical">
+                <p>{MIN_PRODUCTS_MESSAGE}</p>
+              </Banner>
+            )}
+
+            {bundlesInside.length > 0 && (
+              <Banner tone="critical">
+                <p>
+                  {bundlesInside.map((i) => `"${i.title}"`).join(", ")}{" "}
+                  {bundlesInside.length === 1 ? "is already a bundle" : "are already bundles"}.
+                  Shopify doesn&apos;t allow a bundle inside another bundle. Remove{" "}
+                  {bundlesInside.length === 1 ? "it" : "them"} and choose normal products.
+                </p>
+              </Banner>
+            )}
+
+            {items.length === 0 && (
+              <div className="sb-none">
+                <Text as="p" fontWeight="semibold">No products selected yet</Text>
+                <Text as="p" variant="bodySm" tone="subdued">Add the products customers will get in this bundle.</Text>
+                <Button variant="primary" icon={PlusIcon} onClick={openProductPicker}>Select products</Button>
+              </div>
+            )}
+
+            {items.map((item: any) => (
+              <div className="be-item" key={item.productId}>
+                <Thumbnail source={item.image || ImageIcon} alt={item.title} size="small" />
+                <div className="be-head__text">
+                  <Text as="p" fontWeight="semibold">{item.title}</Text>
+                  <Text as="p" variant="bodySm" tone="subdued">
+                    {formatMoney(item.price, shopCurrency)} each
                   </Text>
-                )}
-                <TextField
-                  label="Description"
-                  value={description}
-                  onChange={setDescription}
-                  helpText="Used as the product description."
-                  multiline={4}
-                  autoComplete="off"
-                />
-              </BlockStack>
-            </Card>
-
-            {/* Bundle products */}
-            <Card>
-              <BlockStack gap="400">
-                <InlineStack align="space-between" blockAlign="center">
-                  <InlineStack gap="200" blockAlign="center">
-                    <Icon source={ProductFilledIcon} tone="subdued" />
-                    <Text as="h2" variant="headingMd">
-                      Bundle products
-                    </Text>
-                  </InlineStack>
-                  <Button icon={PlusIcon} onClick={openProductPicker}>
-                    Select products
-                  </Button>
-                </InlineStack>
-
-                {showProductsWarning && (
-                  <Banner tone="critical">
-                    <p>{MIN_PRODUCTS_MESSAGE}</p>
-                  </Banner>
-                )}
-
-                {items.length === 0 ? (
-                  <Text as="p" tone="subdued">
-                    No products selected yet. Add at least one product to build a bundle.
-                  </Text>
-                ) : (
-                  <BlockStack gap="300">
-                    {items.map((item: any) => (
-                      <Box
-                        key={item.productId}
-                        padding="300"
-                        borderWidth="025"
-                        borderColor="border"
-                        borderRadius="200"
-                      >
-                        <InlineStack align="space-between" blockAlign="center" gap="300" wrap={false}>
-                          <InlineStack gap="300" blockAlign="center" wrap={false}>
-                            <Thumbnail
-                              source={item.image || ""}
-                              alt={item.title}
-                              size="small"
-                            />
-                            <BlockStack gap="0">
-                              <Text as="p" variant="bodyMd" fontWeight="semibold">
-                                {item.title}
-                              </Text>
-                              <Text as="p" variant="bodySm" tone="subdued">
-                                ${item.price.toFixed(2)} each
-                              </Text>
-                            </BlockStack>
-                          </InlineStack>
-
-                          <InlineStack gap="200" blockAlign="center" wrap={false}>
-                            <Box minWidth="90px">
-                              <TextField
-                                label="Qty"
-                                labelHidden
-                                type="number"
-                                value={String(item.defaultQuantity)}
-                                onChange={(val) =>
-                                  updateItem(item.productId, "defaultQuantity", parseInt(val, 10) || 1)
-                                }
-                                autoComplete="off"
-                              />
-                            </Box>
-                            <Button
-                              variant="plain"
-                              tone="critical"
-                              icon={DeleteIcon}
-                              accessibilityLabel={`Remove ${item.title}`}
-                              onClick={() => removeItem(item.productId)}
-                            />
-                          </InlineStack>
-                        </InlineStack>
-                      </Box>
-                    ))}
-                  </BlockStack>
-                )}
-              </BlockStack>
-            </Card>
-
-            {/* Pricing */}
-            <Card>
-              <BlockStack gap="400">
-                <Text as="h2" variant="headingMd">
-                  Bundle pricing
-                </Text>
-                <InlineGrid columns={2} gap="400">
-                  <Select
-                    label="Discount"
-                    options={discountTypeOptions}
-                    value={discountType}
-                    onChange={setDiscountType}
-                  />
+                </div>
+                <span className="be-item__qty" aria-hidden="true">Qty</span>
+                <div className="be-w-num">
                   <TextField
-                    label="Value"
+                    label={`Quantity of ${item.title}`}
+                    labelHidden
                     type="number"
-                    value={discountValue}
-                    onChange={setDiscountValue}
-                    suffix={discountType === "PERCENTAGE" ? "%" : "$"}
+                    value={String(item.defaultQuantity)}
+                    onChange={(val) =>
+                      updateItem(item.productId, "defaultQuantity", atLeastOne(cleanWhole(val)))
+                    }
+                    min={1}
                     autoComplete="off"
                   />
-                </InlineGrid>
-                <Divider />
-                <InlineStack align="space-between">
-                  <Text as="span" tone="subdued">
-                    Components subtotal
-                  </Text>
-                  <Text as="span" tone="subdued">
-                    ${subtotal.toFixed(2)}
-                  </Text>
+                </div>
+                <Button
+                  variant="tertiary"
+                  icon={DeleteIcon}
+                  accessibilityLabel={`Remove ${item.title}`}
+                  onClick={() => removeItem(item.productId)}
+                />
+              </div>
+            ))}
+          </div>
+
+          <div className="be-card be-card--pad">
+            <div className="be-head">
+              <span className="be-chip"><EditorIcon d={EDITOR_ICONS.tag} /></span>
+              <div className="be-head__text">
+                <Text as="h2" variant="headingMd">Bundle price<HelpTip text="The discount is taken off the price of all the products together. For example, $100 of products with 10% off costs $90." /></Text>
+                <Text as="p" variant="bodySm" tone="subdued">Customers pay this price for the new product</Text>
+              </div>
+            </div>
+            <div className="be-sentence">
+              <span>{discountType === "FIXED_PRICE" ? "Sell for" : "Take"}</span>
+              <div className="be-w-price">
+                <TextField
+                  label="Discount value"
+                  labelHidden
+                  type="number"
+                  value={discountValue}
+                  min={0}
+                  max={discountType === "PERCENTAGE" ? 100 : undefined}
+                  error={Boolean(valueError)}
+                  onChange={(val) => setDiscountValue(cleanDecimal(val))}
+                  autoComplete="off"
+                />
+              </div>
+              <div className="be-w-total">
+                <Select
+                  label="Discount type"
+                  labelHidden
+                  options={discountTypeOptions}
+                  value={discountType}
+                  onChange={setDiscountType}
+                />
+              </div>
+            </div>
+            {valueError && (
+              <Text as="p" variant="bodySm" tone="critical">{valueError}</Text>
+            )}
+            {!valueError && priceHint && (
+              <Text as="p" variant="bodySm" tone="caution">{priceHint}</Text>
+            )}
+            <div className="be-total">
+              <span>Bundle price</span>
+              <div className="be-total__end">
+                {savings >= 0.005 && (
+                  <>
+                    <span className="be-save">Save {formatMoney(savings, shopCurrency)}</span>
+                    <s>{formatMoney(subtotal, shopCurrency)}</s>
+                  </>
+                )}
+                <strong>{formatMoney(final, shopCurrency)}</strong>
+              </div>
+            </div>
+          </div>
+
+          <div className="be-card">
+            <EditorFold
+              id="description"
+              icon={EDITOR_ICONS.text}
+              title="Product description"
+              summary={shortDescription || "Not added yet"}
+              help="Customers read this text on the page of the new product."
+            >
+              <TextField
+                label="Description"
+                value={description}
+                onChange={setDescription}
+                multiline={4}
+                autoComplete="off"
+              />
+            </EditorFold>
+
+            <EditorFold
+              id="status"
+              icon={EDITOR_ICONS.eye}
+              title="Status"
+              summary={status === "ACTIVE" ? "Active, customers can buy it" : "Paused, not shown in your store"}
+              help="Pause the bundle to take its product out of your store. Nothing is deleted."
+            >
+              <Select
+                label="Bundle status"
+                options={statusOptions}
+                value={status}
+                onChange={setStatus}
+              />
+            </EditorFold>
+          </div>
+        </BlockStack>
+
+        <div className="be-side">
+          <StandaloneBundlePreview
+            title={title}
+            items={items}
+            subtotal={subtotal}
+            final={final}
+            currency={shopCurrency}
+          />
+          <div className="be-card be-card--pad">
+            {adminProductUrl ? (
+              <BlockStack gap="200">
+                <Text as="h2" variant="headingSm">Product in your store</Text>
+                <Text as="p" tone="subdued">Updated each time you save.</Text>
+                <InlineStack gap="400">
+                  <Link url={adminProductUrl} target="_blank" removeUnderline>View in admin</Link>
+                  {storefrontProductUrl && (
+                    <Link url={storefrontProductUrl} target="_blank" removeUnderline>View in store</Link>
+                  )}
                 </InlineStack>
-                <InlineStack align="space-between">
-                  <Text as="span" variant="headingSm">
-                    Bundle price
-                  </Text>
-                  <Text as="span" variant="headingSm">
-                    ${final.toFixed(2)}
-                  </Text>
-                </InlineStack>
+                {contentsBlock && (
+                  <>
+                    <Divider />
+                    <Text as="p" tone="subdued">
+                      Can&apos;t see &quot;This bundle includes&quot; in your store? Add the {contentsBlock.name} block to your theme once.
+                    </Text>
+                    <Link url={contentsBlock.url} target="_blank" removeUnderline>Add to my theme</Link>
+                  </>
+                )}
               </BlockStack>
-            </Card>
-          </BlockStack>
-        </Layout.Section>
-      </Layout>
+            ) : (
+              <BlockStack gap="100">
+                <Text as="h2" variant="headingSm">What happens when you save</Text>
+                <Text as="p" tone="subdued">
+                  The app creates a new product in your store. Customers buy it like any other product.
+                </Text>
+              </BlockStack>
+            )}
+          </div>
+        </div>
+      </div>
     </Page>
   );
 }
+
+const pageCss = `
+.sb-none { display: grid; justify-items: center; gap: 4px; padding: 30px 20px; border: 1.5px dashed #cfcadf; border-radius: 12px; text-align: center; }
+.sb-none .Polaris-Button { margin-top: 10px; }
+`;

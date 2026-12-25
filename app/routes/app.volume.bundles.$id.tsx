@@ -15,27 +15,23 @@
 
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "@remix-run/node";
 import { json, redirect } from "@remix-run/node";
-import { useLoaderData, useNavigate, useSubmit, useNavigation, useActionData } from "@remix-run/react";
+import { useLoaderData, useSubmit, useNavigation, useActionData } from "@remix-run/react";
 import { useState, useCallback, useEffect } from "react";
 import {
   Page,
-  Layout,
   Text,
-  Card,
   BlockStack,
-  Box,
   InlineStack,
   Badge,
-  Divider,
-  Banner,
   Button,
   TextField,
   Select,
   Checkbox,
   RadioButton,
-  InlineGrid,
+  Thumbnail,
+  InlineError,
 } from "@shopify/polaris";
-import { DeleteIcon, PlusIcon,ProductIcon,DeliveryIcon,OrderFulfilledIcon,SaveIcon } from "@shopify/polaris-icons";
+import { DeleteIcon, ImageIcon, PlusIcon } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { activationLimitError } from "../utils/planLimit.server";
@@ -48,7 +44,10 @@ import {
 } from "../utils/bundleRoutes";
 import { createThenSave, newBundleDraft, rejectBundleName } from "../utils/newBundle.server";
 import { discountValueField } from "../utils/discountField";
-import { firstQuantityRangeError, lastQuantity, quantityRangeError } from "../utils/quantityRange";
+import { firstQuantityBreakError, lastQuantity, offersError, productsError, quantityBreakError, quantityRangeError, repeatedQuantityError } from "../utils/quantityRange";
+import { atLeastOne, cleanDecimal, cleanWhole, discountError } from "../utils/numberField";
+import { getShopCurrency } from "../utils/shopCurrency.server";
+import { EDITOR_ICONS, EditorFold, EditorIcon, editorCss } from "../components/BundleEditorUI";
 import { WidgetPreviewVolume } from "../components/WidgetPreviewVolume";
 import { syncBundleConfigToDiscount } from "../utils/syncDiscount.server";
 import { checkAppAccess } from "../utils/checkAccess.server";
@@ -60,6 +59,8 @@ import { BundleShortcodeCard } from "../components/BundleShortcodeCard";
 
 // ---------------------
 
+import { HelpTip } from "../components/HelpTip";
+import { AddToThemeCard } from "../components/AddToThemeCard";
 import { useAppBridge } from "@shopify/app-bridge-react";
 
 export const loader = async ({ params, request }: LoaderFunctionArgs) => {
@@ -112,6 +113,11 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
               featuredImage {
                 url
               }
+              priceRangeV2 {
+                minVariantPrice {
+                  amount
+                }
+              }
             }
           }
         }
@@ -129,13 +135,16 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
           id: p.id.split("/").pop(), // numeric ID
           title: p.title,
           image: p.featuredImage?.url || null,
+          price: Number(p.priceRangeV2?.minVariantPrice?.amount) || 0,
         }));
     }
   }
 
   const shortcodeAllowed = await canUseShortcode(activePlan, shop);
 
-  return json({ bundle, shop, selectedProductsData, shortcodeAllowed }); // ← yeh add karo
+  const shopCurrency = await getShopCurrency(admin, shop);
+
+  return json({ bundle, shop, selectedProductsData, shortcodeAllowed, shopCurrency });
 };
 // ----------------------
 
@@ -173,8 +182,11 @@ const editAction = async ({ params, request }: ActionFunctionArgs): Promise<Resp
     const data = JSON.parse(formData.get("data") as string);
     const nameRejected = await rejectBundleName(shop, data.name, params.id!);
     if (nameRejected) return nameRejected;
-    const rangeError = firstQuantityRangeError(data.quantityBreaks);
-    if (rangeError) return json({ success: false, error: rangeError }, { status: 400 });
+    const breakError =
+      firstQuantityBreakError(data.quantityBreaks) ??
+      offersError(data.quantityBreaks, "discount") ??
+      productsError(data.productSelectionType, data.selectedProductIds);
+    if (breakError) return json({ success: false, error: breakError }, { status: 400 });
     if (data.status === "ACTIVE") {
       const limitError = await activationLimitError(shop, [params.id!]);
       if (limitError) return json({ success: false, error: limitError }, { status: 403 });
@@ -188,7 +200,7 @@ const editAction = async ({ params, request }: ActionFunctionArgs): Promise<Resp
         title: data.title,
         status: data.status,
         showWidget: data.showWidget,
-        prioritySequence: parseInt(data.prioritySequence) || 1,
+        prioritySequence: atLeastOne(data.prioritySequence),
         productSelectionType: data.productSelectionType,
         selectedProductIds: data.selectedProductIds || null,
         applyOnSubscriptions: data.applyOnSubscriptions,
@@ -298,8 +310,7 @@ const defaultBreak = () => ({
 // COMPONENT (unchanged from Phase 1)
 // ──────────────────────────────────────────────
 export default function BundleEdit() {
-  const { bundle, selectedProductsData, shortcodeAllowed } = useLoaderData<typeof loader>();
-  const navigate = useNavigate();
+  const { bundle, selectedProductsData, shortcodeAllowed, shopCurrency } = useLoaderData<typeof loader>();
   const backAction = useBundleBackAction();
   const isNew = bundle.id === NEW_BUNDLE_ID;
   const submit = useSubmit();
@@ -324,7 +335,6 @@ useEffect(() => {
   }
 }, [actionData]);
 
-const [pickerOpen, setPickerOpen] = useState(false);
 // Sirf IDs store karta hai (DB ke liye)
 const [selectedProductIds, setSelectedProductIds] = useState<string[]>(
   bundle.selectedProductIds ? JSON.parse(bundle.selectedProductIds) : []
@@ -357,6 +367,7 @@ const openProductPicker = async () => {
         id: p.id.split("/").pop(),
         title: p.title,
         image: p.images?.[0]?.originalSrc || null,
+        price: Math.min(...(p.variants ?? []).map((v: any) => Number(v.price) || Infinity)),
       }));
       setSelectedProducts(products);
     }
@@ -374,7 +385,6 @@ const removeProduct = (id: string) => {
   // ─── Form State ───
   const [name, setName] = useState(bundle.name);
   const [title, setTitle] = useState(bundle.title);
-  const [description, setDescription] = useState(bundle.description);
   // Older bundles may still be saved as DRAFT: show them as Paused.
   const [status, setStatus] = useState(bundle.status === "ACTIVE" ? "ACTIVE" : "PAUSED");
   const [showWidget, setShowWidget] = useState(bundle.showWidget);
@@ -431,8 +441,23 @@ const removeProduct = (id: string) => {
     setQuantityBreaks((prev: any[]) => prev.filter((_: any, i: number) => i !== index));
   }, []);
 
+  // The server checks the same rules again when saving.
+  const [saveAttempts, setSaveAttempts] = useState(0);
+  const offerProblem = offersError(quantityBreaks, "discount");
+  const productProblem = productsError(productSelectionType, selectedProductIds);
+
   const handleSave = () => {
-    
+    const lineProblem = firstQuantityBreakError(quantityBreaks);
+    const problem = lineProblem ?? offerProblem ?? productProblem;
+    if (problem) {
+      setSaveAttempts((n) => n + 1);
+      shopify.toast.show(problem, { isError: true, duration: 4000 });
+      document
+        .getElementById(lineProblem || offerProblem ? "offer-section" : "products-section")
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+
     const formData = new FormData();
     formData.set("intent", "save");
     formData.set(
@@ -462,9 +487,9 @@ const removeProduct = (id: string) => {
   };
 
   const discountTypeOptions = [
-    { label: "Percentage discount (%)", value: "PERCENTAGE" },
-    { label: "Fixed amount ($)", value: "FIXED_AMOUNT" },
-    { label: "Fixed price per item ($)", value: "FIXED_PRICE" },
+    { label: "% off", value: "PERCENTAGE" },
+    { label: "$ off total", value: "FIXED_AMOUNT" },
+    { label: "$ per item", value: "FIXED_PRICE" },
   ];
 
   const breakTypeOptions = [
@@ -491,100 +516,362 @@ const removeProduct = (id: string) => {
     { label: "10", value: "10" },
   ];
 
+  const isSpecific = productSelectionType === "SPECIFIC_PRODUCTS";
+  const [editingBreak, setEditingBreak] = useState<number | null>(null);
+
+  // Prices in the preview: the first selected product, or an example price.
+  const pricedProduct = isSpecific
+    ? selectedProducts.find((p: any) => p.price > 0 && Number.isFinite(p.price))
+    : undefined;
+
+  const productsSummary = !isSpecific
+    ? "All products in the shop"
+    : selectedProductIds.length === 0
+      ? "No products selected yet"
+      : selectedProductIds.length === 1
+        ? `1 product: ${selectedProducts[0]?.title ?? ""}`
+        : `${selectedProductIds.length} products`;
+  const combined = [
+    productDiscounts && "product",
+    orderDiscounts && "order",
+    shippingDiscounts && "shipping",
+  ].filter(Boolean);
+
   return (
     <Page
-      title="Volume Discount"   
+      title={isNew ? "New volume discount" : bundle.name}
+      titleMetadata={
+        isNew ? undefined : bundle.status === "ACTIVE" ? (
+          <Badge tone="success">Active</Badge>
+        ) : (
+          <Badge tone="attention">Paused</Badge>
+        )
+      }
       backAction={backAction}
       primaryAction={{
-        content: "Save Bundle",
+        content: "Save bundle",
         loading: isSaving,
-        icon: SaveIcon,
         onAction: handleSave,
       }}
       secondaryActions={isNew ? [] : [
         {
           content: "Delete",
-          // destructive: true,
-          
-          icon: DeleteIcon,
+          destructive: true,
           onAction: handleDelete,
         },
       ]}
     >
-     
-      <Layout>
-        <Layout.Section>
-          <BlockStack gap="400">
-            <Banner tone="info" onDismiss={() => {}}>
-              <p>               
-          Use volume discount if you can't use the standalone bundle, for example, to combine the discount with subscriptions.Volume discount widget will be displayed below the add to cart buttons on product pages.
-           The discount will be automatically applied at checkout.
-              </p>
-            </Banner>
+      <style dangerouslySetInnerHTML={{ __html: editorCss }} />
+      <div className="be">
+        <BlockStack gap="400">
+          <div className="be-card be-card--pad">
+            <div className="be-two">
+              <TextField
+                label="Bundle name"
+                value={name}
+                error={getNameFieldError(actionData, name)}
+                onChange={setName}
+                helpText="Shown at checkout"
+                autoComplete="off"
+              />
+              <TextField
+                label="Title"
+                value={title}
+                onChange={setTitle}
+                helpText="Shown above the discounts"
+                autoComplete="off"
+              />
+            </div>
+          </div>
 
-            {/* General Information */}
-            <Card>
-              <BlockStack gap="400">
-                <Text as="h2" variant="headingMd">
-                  General information
+          <div className="be-card be-card--pad" id="offer-section">
+            <div className="be-head">
+              <span className="be-chip"><EditorIcon d={EDITOR_ICONS.tag} /></span>
+              <div className="be-head__text">
+                <Text as="h2" variant="headingMd">Volume discounts<HelpTip text="Each line is one discount. For example, buy 3 and get 15% off. It applies automatically when the customer buys enough." /></Text>
+                <Text as="p" variant="bodySm" tone="subdued">
+                  The more customers buy, the more they save
                 </Text>
-                <TextField
-                  label="Bundle name"
-                  value={name}
-                  error={getNameFieldError(actionData, name)}
-                  onChange={setName}
-                  helpText="Bundle name will be displayed in checkout."
-                  autoComplete="off"
-                />
-                <TextField
-                  label="Title"
-                  value={title}
-                  onChange={setTitle}
-                  helpText="Title will be displayed in bundle widgets."
-                  autoComplete="off"
-                />
-                <TextField
-                  label="Description"
-                  value="The more you buy, the more you save!"
-                  onChange={setDescription}
-                  helpText="Description will be displayed in bundle widgets under bundle title."
-                  autoComplete="off"
-                />
+              </div>
+              <Button icon={PlusIcon} onClick={addBreak}>Add discount</Button>
+            </div>
+
+            {quantityBreaks.map((qb: any, idx: number) => {
+              const isEditing = editingBreak === idx;
+              const breakError = quantityBreakError(qb) ?? repeatedQuantityError(quantityBreaks, idx);
+              const valueField = discountValueField(qb.discountType, qb.discountValue, qb.quantity);
+
+              return (
+                <div className="be-offer" key={qb.id || idx}>
+                  <div className="be-offer__main">
+                    <span>Buy</span>
+                    <div className="be-w-num">
+                      <TextField
+                        label="Quantity"
+                        labelHidden
+                        type="number"
+                        value={String(qb.quantity)}
+                        onChange={(val) => updateBreak(idx, "quantity", Number(cleanWhole(val)))}
+                        error={!(qb.quantity >= 1)}
+                        min={1}
+                        autoComplete="off"
+                      />
+                    </div>
+                    {qb.type === "QUANTITY_RANGE" && (
+                      <>
+                        <span>to</span>
+                        <div className="be-w-num">
+                          <TextField
+                            label="Max quantity"
+                            labelHidden
+                            type="number"
+                            value={String(qb.maxQuantity || "")}
+                            min={1}
+                            error={Boolean(quantityRangeError(qb))}
+                            onChange={(val) =>
+                              updateBreak(idx, "maxQuantity", Number(cleanWhole(val)) || null)
+                            }
+                            autoComplete="off"
+                          />
+                        </div>
+                      </>
+                    )}
+                    <span>{qb.discountType === "FIXED_PRICE" ? "pay" : "get"}</span>
+                    <div className="be-w-val">
+                      <TextField
+                        label={valueField.label}
+                        labelHidden
+                        type="number"
+                        value={String(qb.discountValue)}
+                        onChange={(val) => updateBreak(idx, "discountValue", parseFloat(cleanDecimal(val)) || 0)}
+                        min={0}
+                        max={qb.discountType === "PERCENTAGE" ? 100 : undefined}
+                        error={Boolean(discountError(qb.discountType, qb.discountValue))}
+                        autoComplete="off"
+                      />
+                    </div>
+                    <div className="be-w-type">
+                      <Select
+                        label="Discount"
+                        labelHidden
+                        options={discountTypeOptions}
+                        value={qb.discountType}
+                        onChange={(val) => updateBreak(idx, "discountType", val)}
+                      />
+                    </div>
+
+                    <div className="be-offer__end">
+                      <Button
+                        variant="plain"
+                        ariaExpanded={isEditing}
+                        accessibilityLabel={`${isEditing ? "Close" : "Edit"} discount ${idx + 1}`}
+                        onClick={() => setEditingBreak(isEditing ? null : idx)}
+                      >
+                        {isEditing ? "Close" : "Edit"}
+                      </Button>
+                      {idx === 0 ? (
+                        <span className="be-offer__gap" />
+                      ) : (
+                        <Button
+                          variant="tertiary"
+                          icon={DeleteIcon}
+                          accessibilityLabel={`Remove discount ${idx + 1}`}
+                          onClick={() => {
+                            setEditingBreak(null);
+                            removeBreak(idx);
+                          }}
+                        />
+                      )}
+                    </div>
+                  </div>
+
+                  {breakError && (
+                    <div className="be-offer__note">
+                      <Text as="p" variant="bodySm" tone="critical">{breakError}</Text>
+                    </div>
+                  )}
+                  {valueField.helpText && (
+                    <div className="be-offer__note">
+                      <Text as="p" variant="bodySm" tone="subdued">{valueField.helpText}</Text>
+                    </div>
+                  )}
+
+                  {isEditing && (
+                    <div className="be-offer__edit">
+                      <div className="be-two">
+                        <Select
+                          label="Type"
+                          options={breakTypeOptions}
+                          value={qb.type}
+                          onChange={(val) => updateBreak(idx, "type", val)}
+                          helpText="Choose a range for discounts like “Buy 4 to 10”."
+                        />
+                      </div>
+                      <div className="be-two">
+                        <TextField
+                          label="Savings text"
+                          value={qb.savingsText}
+                          onChange={(val) => updateBreak(idx, "savingsText", val)}
+                          helpText="You can use {{discount_value}} and {{discount_unit}}."
+                          autoComplete="off"
+                        />
+                        <TextField
+                          label="Description"
+                          value={qb.description}
+                          onChange={(val) => updateBreak(idx, "description", val)}
+                          helpText="You can use {{quantity}}, {{min_value}} and {{max_quantity}}."
+                          autoComplete="off"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {saveAttempts > 0 && offerProblem && (
+              <div style={{ marginTop: 12 }} role="alert">
+                <InlineError message={offerProblem} fieldID="offer-section" />
+              </div>
+            )}
+          </div>
+
+          <div className="be-card" id="products-section">
+            <EditorFold
+              id="products"
+              icon={EDITOR_ICONS.box}
+              help="Choose which products get this discount."
+              title="Products"
+              summary={productsSummary}
+              defaultOpen={isSpecific && selectedProductIds.length === 0}
+              openSignal={productProblem ? saveAttempts : 0}
+            >
+              <BlockStack gap="300">
+                <InlineStack gap="500">
+                  <RadioButton
+                    label="Specific products"
+                    id="specific"
+                    checked={isSpecific}
+                    onChange={() => setProductSelectionType("SPECIFIC_PRODUCTS")}
+                  />
+                  <RadioButton
+                    label="All products in the shop"
+                    id="all"
+                    checked={!isSpecific}
+                    onChange={() => setProductSelectionType("ALL_PRODUCTS")}
+                  />
+                </InlineStack>
+
+                {isSpecific && (
+                  <>
+                    {selectedProducts.length > 0 && (
+                      <div>
+                        {selectedProducts.map((product: any) => (
+                          <div className="be-item" key={product.id}>
+                            <Thumbnail
+                              source={product.image || ImageIcon}
+                              alt={product.title}
+                              size="small"
+                            />
+                            <div className="be-head__text">
+                              <Text as="p">{product.title}</Text>
+                            </div>
+                            <Button
+                              variant="tertiary"
+                              icon={DeleteIcon}
+                              accessibilityLabel={`Remove ${product.title}`}
+                              onClick={() => removeProduct(product.id)}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <InlineStack>
+                      <Button onClick={openProductPicker}>Select products</Button>
+                    </InlineStack>
+                    {saveAttempts > 0 && productProblem && (
+                      <div role="alert">
+                        <InlineError message={productProblem} fieldID="products-section" />
+                      </div>
+                    )}
+                  </>
+                )}
               </BlockStack>
-            </Card>
+            </EditorFold>
 
-            {/* Bundle Settings */}
-            <Card>
-              <BlockStack gap="400">
-                <Text as="h2" variant="headingMd">
-                  Bundle settings
-                </Text>
+            <EditorFold
+              id="display"
+              icon={EDITOR_ICONS.eye}
+              help="Paused bundles give no discount and are not shown in your store. If more than one bundle is for the same product, the lowest priority number comes first."
+              title="Status and display"
+              summary={`${status === "ACTIVE" ? "Active" : "Paused"}, ${
+                showWidget ? "shown on product pages" : "hidden on product pages"
+              }, priority ${prioritySequence || 1}`}
+            >
+              <div className="be-three">
+                <Select
+                  label="Bundle status"
+                  options={statusOptions}
+                  value={status}
+                  onChange={setStatus}
+                  helpText="Pause it to stop applying discounts."
+                />
+                <Select
+                  label="Widget on product pages"
+                  options={showWidgetOptions}
+                  value={String(showWidget)}
+                  onChange={(val) => setShowWidget(val === "true")}
+                  helpText="Hiding it doesn't stop the discounts."
+                />
                 <TextField
                   label="Priority sequence"
                   type="number"
                   value={prioritySequence}
-                  onChange={setPrioritySequence}
-                  helpText="Bundler applies discount based on priority."
+                  min={1}
+                  onChange={(val) => setPrioritySequence(cleanWhole(val))}
+                  helpText="The lowest number is shown first."
                   autoComplete="off"
                 />
-                <Divider />
-                <InlineGrid columns={2} gap="400">
-                  <Select
-                    label="Bundle status"
-                    options={statusOptions}
-                    value={status}
-                    onChange={setStatus}
-                    helpText="Set the status to paused if you want to stop applying discounts and hide this bundle in your shop."
-                  />
-                  <Select
-                    label="Show bundle widget for this bundle"
-                    options={showWidgetOptions}
-                    value={String(showWidget)}
-                    onChange={(val) => setShowWidget(val === "true")}
-                    helpText="Hide bundle widget on product pages. This setting won't prevent discounts from being applied."
-                  />
-                </InlineGrid>
-                <Divider />
+              </div>
+            </EditorFold>
+
+            <EditorFold
+              id="combinations"
+              icon={EDITOR_ICONS.layers}
+              help="Choose which other discounts a customer can use together with this one. For example, a free shipping code."
+              title="Discount combinations"
+              summary={
+                combined.length > 0
+                  ? `Works with ${combined.join(", ").replace(/, ([^,]*)$/, " and $1")} discounts`
+                  : "Doesn't work with other discounts"
+              }
+            >
+              <BlockStack gap="200">
+                <Checkbox
+                  label="Product discounts"
+                  checked={productDiscounts}
+                  onChange={setProductDiscounts}
+                />
+                <Checkbox
+                  label="Order discounts"
+                  checked={orderDiscounts}
+                  onChange={setOrderDiscounts}
+                />
+                <Checkbox
+                  label="Shipping discounts"
+                  checked={shippingDiscounts}
+                  onChange={setShippingDiscounts}
+                />
+              </BlockStack>
+            </EditorFold>
+
+            <EditorFold
+              id="subscriptions"
+              icon={EDITOR_ICONS.repeat}
+              help="Turn this on if the discount should also work when customers buy with a subscription or a pre-order."
+              title="Subscriptions and pre-orders"
+              summary={applyOnSubscriptions ? `On, renewals: ${numberOfRenewals}` : "Off"}
+            >
+              <BlockStack gap="400">
                 <Checkbox
                   label="Apply on subscriptions and pre-orders"
                   checked={applyOnSubscriptions}
@@ -601,267 +888,48 @@ const removeProduct = (id: string) => {
                   />
                 )}
               </BlockStack>
-            </Card>
-
-            {/* Discount Combinations */}
-            <Card>
-              <BlockStack gap="400">
-                <Text as="h2" variant="headingMd">
-                  Discount combinations
-                </Text>
-                <Checkbox
-                  label={
-                    <InlineStack gap="200" blockAlign="center">
-                      <Text as="span">Product Discounts</Text>
-                      <ProductIcon width="20" height="20" />
-                    </InlineStack>
-                  }
-                  checked={productDiscounts}
-                  onChange={setProductDiscounts}
-                />
-                <Checkbox
-                  label={
-                   <InlineStack gap="200" blockAlign="center">
-                     <Text as="span">Order Discounts</Text>
-                     <OrderFulfilledIcon width="20" height="20" />
-                   </InlineStack>
-                 }
-                  checked={orderDiscounts}
-                  onChange={setOrderDiscounts}
-                  />
-                <Checkbox
-                  label={
-                   <InlineStack gap="200" blockAlign="center">
-                     <Text as="span">Shipping Discounts</Text>
-                     <DeliveryIcon width="20" height="20" />
-                   </InlineStack>
-                 }
-                  checked={shippingDiscounts}
-                  onChange={setShippingDiscounts}
-                />
-              </BlockStack>
-            </Card>
-
-            {/* Quantity Breaks */}
-            <Card>
-              <BlockStack gap="400">
-                <InlineStack align="space-between" blockAlign="center">
-                  <Text as="h2" variant="headingMd">
-                    Volume discounts
-                  </Text>
-                  <Button icon={PlusIcon} onClick={addBreak}>
-                    Add Volume discounts
-                  </Button>
-                </InlineStack>
-
-                {quantityBreaks.map((qb: any, idx: number) => (
-                  <Box key={qb.id || idx}>
-                    <BlockStack gap="300">
-                      <InlineStack align="space-between" blockAlign="center">
-                        <Text as="h3" variant="headingSm">
-                          VOLUME DISCOUNT #{idx + 1}
-                        </Text>
-                        {idx > 0 && (
-                          <Button
-                            variant="plain"
-                            tone="critical"
-                            icon={DeleteIcon}
-                            onClick={() => removeBreak(idx)}
-                          >
-                            Remove
-                          </Button>
-                        )}
-                      </InlineStack>
-
-                      <InlineGrid columns={2} gap="400">
-                        <Select
-                          label="Type"
-                          options={breakTypeOptions}
-                          value={qb.type}
-                          onChange={(val) => updateBreak(idx, "type", val)}
-                          helpText={
-                            idx === 0
-                              ? "Select the type of volume discount you prefer."
-                              : "Select the type of volume discount you prefer."
-                          }
-                        />
-                        <TextField
-                          label="Quantity"
-                          type="number"
-                          value={String(qb.quantity)}
-                          onChange={(val) => updateBreak(idx, "quantity", parseInt(val) || 0)}
-                          
-                          autoComplete="off"
-                          // disabled={idx === 0}
-                        />
-                      </InlineGrid>
-
-                      {qb.type === "QUANTITY_RANGE" && (
-                        <TextField
-                          label="Max quantity"
-                          type="number"
-                          value={String(qb.maxQuantity || "")}
-                          error={quantityRangeError(qb)}
-                          onChange={(val) =>
-                            updateBreak(idx, "maxQuantity", val ? parseInt(val) : null)
-                          }
-                          autoComplete="off"
-                        />
-                      )}
-
-                      <InlineGrid columns={2} gap="400">
-                        <Select
-                          label="Discount"
-                          options={discountTypeOptions}
-                          value={qb.discountType}
-                          onChange={(val) => updateBreak(idx, "discountType", val)}
-                        />
-                        <TextField
-                          {...discountValueField(qb.discountType, qb.discountValue, qb.quantity)}
-                          type="number"
-                          value={String(qb.discountValue)}
-                          onChange={(val) =>
-                            updateBreak(idx, "discountValue", parseFloat(val) || 0)
-                          }
-                          autoComplete="off"
-                          // disabled={idx === 0}
-                        />
-                      </InlineGrid>
-
-                      <InlineGrid columns={2} gap="400">
-                        <TextField
-                          label="Savings text"
-                          value={qb.savingsText}
-                          onChange={(val) => updateBreak(idx, "savingsText", val)}
-                          helpText="The {{discount_value}} and {{discount_unit}} placeholders will be automatically replaced with the correct value."
-                          autoComplete="off"
-                        />
-                        <TextField
-                          label="Description"
-                          value={qb.description}
-                          onChange={(val) => updateBreak(idx, "description", val)}
-                          helpText="The {{quantity}}, {{max_quantity}} and {{min_value}} placeholders will be automatically replaced with the correct value."
-                          autoComplete="off"
-                        />
-                      </InlineGrid>
-
-                      {idx < quantityBreaks.length - 1 && <Divider />}
-                    </BlockStack>
-                  </Box>
-                ))}
-              </BlockStack>
-            </Card>
-
-            {/* Product Selection */}
-            <Card>
-              <BlockStack gap="400">
-                <Text as="h2" variant="headingMd">
-                  Product selection type
-                </Text>
-                <RadioButton
-                  label="Apply only to specific products (select them below)"
-                  id="specific"
-                  checked={productSelectionType === "SPECIFIC_PRODUCTS"}
-                  onChange={() => setProductSelectionType("SPECIFIC_PRODUCTS")}
-                />
-                <RadioButton
-                  label="Apply this discount to all products in the shop"
-                  id="all"
-                  checked={productSelectionType === "ALL_PRODUCTS"}
-                  onChange={() => setProductSelectionType("ALL_PRODUCTS")}
-                />
-                <Text as="p" variant="bodySm" tone="subdued">
-                  Select if you want to apply to all products or only specific products in your shop.
-                </Text>
-
-               
-
-                {/* ------------------------ */}
-           {productSelectionType === "SPECIFIC_PRODUCTS" && (
-  <BlockStack gap="300">
-    <Button onClick={openProductPicker}>
-      Select products
-    </Button>
-
-    {/* Selected products list */}
-    {selectedProductIds.length > 0 && (
-      <BlockStack gap="200">
-        <Text as="p" variant="bodyMd" fontWeight="semibold">
-          {selectedProductIds.length} product(s) selected:
-        </Text>
-        {selectedProducts.map((product: any) => (
-          <InlineStack key={product.id} align="space-between" blockAlign="center">
-            <InlineStack gap="300" blockAlign="center">
-              {/* Product image */}
-              {product.image && (
-                <img
-                  src={product.image}
-                  alt={product.title}
-                  style={{ width: 40, height: 40, objectFit: "cover", borderRadius: 4 }}
-                />
-              )}
-              <Text as="p" variant="bodySm">{product.title}</Text>
-            </InlineStack>
-            {/* Remove button */}
-            <Button
-              variant="plain"
-              tone="critical"
-              icon={DeleteIcon}
-              onClick={() => removeProduct(product.id)}
-            />
-          </InlineStack>
-        ))}
-      </BlockStack>
-    )}
-  </BlockStack>
-)}
-                {/* ------------------------ */}
-              </BlockStack>
-            </Card>
+            </EditorFold>
 
             {!isNew && (
-            <BundleShortcodeCard
-              bundleId={bundle.id}
-              isAdvanced={shortcodeAllowed}
-              isLive={bundle.status === "ACTIVE" && bundle.showWidget}
-              initialProduct={
-                bundle.shortcodeProductId && bundle.shortcodeProductHandle
-                  ? {
-                      id: bundle.shortcodeProductId,
-                      handle: bundle.shortcodeProductHandle,
-                      title: bundle.shortcodeProductTitle || "",
-                    }
-                  : null
-              }
-            />
-            )}
-          </BlockStack>
-        </Layout.Section>
-
-        {/* Widget Preview */}
-        <Layout.Section variant="oneThird">
-          <Box position="sticky" insetBlockStart="500">
-            {/* <Card>
-              <BlockStack gap="100">
-                <Text as="h2" variant="headingMd">
-                  Widget preview
-                </Text> */}
-                <WidgetPreviewVolume
-                  title={title}
-                  breaks={quantityBreaks.map((qb: any) => ({
-                    quantity: qb.quantity,
-                    discountType: qb.discountType,
-                    discountValue: qb.discountValue,
-                    // description: qb.description,
-                    description: qb.description.replace("{{quantity}}", qb.quantity),
-                    savingsText: qb.savingsText,
-                  }))}
+              <EditorFold
+                id="shortcode"
+                icon={EDITOR_ICONS.code}
+                help="A shortcode is a small piece of text. Paste it on any page, such as your homepage, to show this bundle there."
+                title="Shortcode"
+                summary="Show this bundle on any page"
+                badge={!shortcodeAllowed ? <Badge tone="warning">Advanced plan</Badge> : undefined}
+              >
+                <BundleShortcodeCard
+                  bundleId={bundle.id}
+                  isAdvanced={shortcodeAllowed}
+                  isLive={bundle.status === "ACTIVE" && bundle.showWidget}
+                  productSelectionType={bundle.productSelectionType}
+                  selectedProductIds={bundle.selectedProductIds}
+                  initialProduct={
+                    bundle.shortcodeProductId && bundle.shortcodeProductHandle
+                      ? {
+                          id: bundle.shortcodeProductId,
+                          handle: bundle.shortcodeProductHandle,
+                          title: bundle.shortcodeProductTitle || "",
+                        }
+                      : null
+                  }
                 />
-              {/* </BlockStack>
-            </Card> */}
-          </Box>
-        </Layout.Section>
-      </Layout>
+              </EditorFold>
+            )}
+          </div>
+        </BlockStack>
+
+        <div className="be-side">
+          <WidgetPreviewVolume
+            title={title}
+            product={pricedProduct}
+            currency={shopCurrency}
+            breaks={quantityBreaks}
+          />
+          {!isNew && <AddToThemeCard bundleType={bundle.bundleType} />}
+        </div>
+      </div>
     </Page>
   );
 }

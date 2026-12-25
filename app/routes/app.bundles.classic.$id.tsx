@@ -4,22 +4,16 @@ import { useLoaderData, useNavigate, useSubmit, useNavigation, useActionData } f
 import { useState, useEffect, useMemo } from "react";
 import {
   Page,
-  Layout,
   Text,
-  Card,
+  Badge,
   BlockStack,
-  Box,
-  InlineStack,
-  InlineGrid,
   Button,
   TextField,
   Select,
-  Divider,
   Banner,
-  Icon,
   Thumbnail,
 } from "@shopify/polaris";
-import { DeleteIcon, PlusIcon, ProductFilledIcon } from "@shopify/polaris-icons";
+import { DeleteIcon, ImageIcon, PlusIcon } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { activationLimitError } from "../utils/planLimit.server";
@@ -32,7 +26,13 @@ import {
 } from "../utils/bundleRoutes";
 import { createThenSave, newBundleDraft, rejectBundleName } from "../utils/newBundle.server";
 import { calcBundleTotal } from "../utils/bundlePricing";
+import { formatMoney } from "../utils/currency";
+import { getShopCurrency } from "../utils/shopCurrency.server";
+import { atLeastOne, cleanDecimal, cleanWhole, discountError, missingDiscountError } from "../utils/numberField";
+import { HelpTip } from "../components/HelpTip";
+import { AddToThemeCard } from "../components/AddToThemeCard";
 import { useAppBridge } from "@shopify/app-bridge-react";
+import { EDITOR_ICONS, EditorFold, EditorIcon, editorCss } from "../components/BundleEditorUI";
 import { ClassicBundleWidgetPreview } from "../components/ClassicBundleWidgetPreview";
 import { syncBundleConfigToDiscount, deleteShopifyDiscount } from "../utils/syncDiscount.server";
 import { hasEnoughBundleProducts, MIN_BUNDLE_PRODUCTS_MESSAGE } from "../utils/bundleValidation";
@@ -109,7 +109,9 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     });
   }
 
-  return json({ bundle, itemsData, shop });
+  const shopCurrency = await getShopCurrency(admin, shop);
+
+  return json({ bundle, itemsData, shop, shopCurrency });
 };
 
 // ──────────────────────────────────────────────
@@ -155,6 +157,11 @@ const editAction = async ({ params, request }: ActionFunctionArgs): Promise<Resp
         return json({ success: false, error: MIN_BUNDLE_PRODUCTS_MESSAGE }, { status: 400 });
       }
 
+      const valueError =
+        discountError(data.discountType, data.discountValue) ??
+        missingDiscountError(data.discountType, data.discountValue);
+      if (valueError) return json({ success: false, error: valueError }, { status: 400 });
+
       if (data.status === "ACTIVE") {
         const limitError = await activationLimitError(shop, [params.id!]);
         if (limitError) return json({ success: false, error: limitError }, { status: 403 });
@@ -167,7 +174,7 @@ const editAction = async ({ params, request }: ActionFunctionArgs): Promise<Resp
           title: data.title,
           status: data.status,
           showWidget: data.showWidget,
-          prioritySequence: parseInt(data.prioritySequence) || 1,
+          prioritySequence: atLeastOne(data.prioritySequence),
         },
       });
 
@@ -204,7 +211,7 @@ const editAction = async ({ params, request }: ActionFunctionArgs): Promise<Resp
             title: item.title || null,
             imageUrl: item.image || null,
             price: parseFloat(item.price) || 0,
-            quantity: parseInt(item.quantity, 10) || 1,
+            quantity: atLeastOne(item.quantity),
             sortOrder: idx,
           })),
         });
@@ -235,7 +242,7 @@ export const action = (args: ActionFunctionArgs) =>
 // COMPONENT
 // ──────────────────────────────────────────────
 export default function ClassicBundleEdit() {
-  const { bundle, itemsData } = useLoaderData<typeof loader>();
+  const { bundle, itemsData, shopCurrency } = useLoaderData<typeof loader>();
   const actionData = useActionData<{
     success?: boolean;
     error?: string;
@@ -336,10 +343,24 @@ export default function ClassicBundleEdit() {
     [items, discountType, discountValue],
   );
 
+  // Empty or 0 is only pointed out after a save attempt, not while filling in the page.
+  const [triedSave, setTriedSave] = useState(false);
+  const missingDiscount = missingDiscountError(discountType, discountValue);
+  const valueError =
+    discountError(discountType, discountValue) ?? (triedSave ? missingDiscount : undefined);
+
   const handleSave = () => {
+    setTriedSave(true);
     if (!hasEnoughBundleProducts(items)) {
       setTriedSaveWithTooFew(true);
       shopify.toast.show(MIN_BUNDLE_PRODUCTS_MESSAGE, { isError: true, duration: 4000 });
+      document.getElementById("products-section")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    const problem = valueError ?? missingDiscount;
+    if (problem) {
+      shopify.toast.show(problem, { isError: true, duration: 4000 });
+      document.getElementById("offer-section")?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
     const formData = new FormData();
@@ -372,9 +393,9 @@ export default function ClassicBundleEdit() {
   };
 
   const discountTypeOptions = [
-    { label: "Percentage off bundle total (%)", value: "PERCENTAGE" },
-    { label: "Fixed amount off bundle total ($)", value: "FIXED_AMOUNT" },
-    { label: "Fixed total bundle price ($)", value: "FIXED_PRICE" },
+    { label: "% off the total", value: "PERCENTAGE" },
+    { label: "$ off the total", value: "FIXED_AMOUNT" },
+    { label: "$ for the whole bundle", value: "FIXED_PRICE" },
   ];
 
   const statusOptions = [
@@ -387,9 +408,28 @@ export default function ClassicBundleEdit() {
     { label: "Hide", value: "false" },
   ];
 
+  const savings = subtotal - final;
+  // Only a hint: product prices can change, so saving stays possible.
+  const amount = parseFloat(discountValue) || 0;
+  const priceHint =
+    subtotal <= 0 || amount < subtotal
+      ? null
+      : discountType === "FIXED_PRICE"
+        ? `These products cost ${formatMoney(subtotal, shopCurrency)} together, so this price gives no discount.`
+        : discountType === "FIXED_AMOUNT"
+          ? `These products cost ${formatMoney(subtotal, shopCurrency)} together, so the bundle would be free.`
+          : null;
+
   return (
     <Page
-      title="Bundle"
+      title={isNew ? "New classic bundle" : bundle.name}
+      titleMetadata={
+        isNew ? undefined : bundle.status === "ACTIVE" ? (
+          <Badge tone="success">Active</Badge>
+        ) : (
+          <Badge tone="attention">Paused</Badge>
+        )
+      }
       backAction={backAction}
       primaryAction={{
         content: "Save bundle",
@@ -404,264 +444,230 @@ export default function ClassicBundleEdit() {
         },
       ]}
     >
-      <Layout>
-        <Layout.Section>
-          <BlockStack gap="400">
-            <Banner tone="info" onDismiss={() => {}}>
-              <p>
-                Use this bundle if you can't use the standalone bundle, for example, to combine
-                the bundle with subscriptions. Bundle widget will be displayed at the end of
-                product pages of products in the bundle. The discount will be automatically
-                applied at checkout.
-              </p>
-            </Banner>
+      <style dangerouslySetInnerHTML={{ __html: editorCss }} />
+      <div className="be">
+        <BlockStack gap="400">
+          <div className="be-card be-card--pad">
+            <div className="be-two">
+              <TextField
+                label="Bundle name"
+                value={name}
+                error={getNameFieldError(actionData, name)}
+                onChange={setName}
+                helpText="Shown at checkout"
+                autoComplete="off"
+              />
+              <TextField
+                label="Title"
+                value={title}
+                onChange={setTitle}
+                helpText="Shown above the bundle"
+                autoComplete="off"
+              />
+            </div>
+          </div>
 
-            {/* General Information */}
-            <Card>
+          <div className="be-card be-card--pad" id="products-section">
+            <div className="be-head">
+              <span className="be-chip"><EditorIcon d={EDITOR_ICONS.box} /></span>
+              <div className="be-head__text">
+                <Text as="h2" variant="headingMd">Products in this bundle<HelpTip text="Customers get the discount when they buy all of these products together." /></Text>
+                <Text as="p" variant="bodySm" tone="subdued">Customers buy these together</Text>
+              </div>
+              <Button icon={PlusIcon} onClick={openProductPicker}>Select products</Button>
+            </div>
+
+            {showProductsWarning && (
+              <Banner tone="critical">
+                <p>{MIN_BUNDLE_PRODUCTS_MESSAGE}</p>
+              </Banner>
+            )}
+
+            {items.length === 0 && (
+              <Text as="p" tone="subdued">
+                No products selected yet. Add at least two products to build a bundle.
+              </Text>
+            )}
+
+            {items.map((item: any) => (
+              <div className="be-item" key={item.productId}>
+                <Thumbnail source={item.image || ImageIcon} alt={item.title} size="small" />
+                <div className="be-head__text">
+                  <Text as="p" fontWeight="semibold">{item.title}</Text>
+                  <Text as="p" variant="bodySm" tone="subdued">
+                    {formatMoney(item.price, shopCurrency)} each
+                  </Text>
+                </div>
+                <span className="be-item__qty" aria-hidden="true">Qty</span>
+                <div className="be-w-num">
+                  <TextField
+                    label={`Quantity of ${item.title}`}
+                    labelHidden
+                    type="number"
+                    value={String(item.quantity)}
+                    onChange={(val) =>
+                      updateItem(item.productId, "quantity", atLeastOne(cleanWhole(val)))
+                    }
+                    min={1}
+                    autoComplete="off"
+                  />
+                </div>
+                <Button
+                  variant="tertiary"
+                  icon={DeleteIcon}
+                  accessibilityLabel={`Remove ${item.title}`}
+                  onClick={() => removeItem(item.productId)}
+                />
+              </div>
+            ))}
+          </div>
+
+          <div className="be-card be-card--pad" id="offer-section">
+            <div className="be-head">
+              <span className="be-chip"><EditorIcon d={EDITOR_ICONS.tag} /></span>
+              <div className="be-head__text">
+                <Text as="h2" variant="headingMd">Bundle discount<HelpTip text="The discount is taken off the price of all the products together. For example, $100 of products with 10% off costs $90." /></Text>
+                <Text as="p" variant="bodySm" tone="subdued">Applied automatically at checkout</Text>
+              </div>
+            </div>
+            <div className="be-sentence">
+              <span>Buy all together, {discountType === "FIXED_PRICE" ? "pay" : "get"}</span>
+              <div className="be-w-price">
+                <TextField
+                  label="Discount value"
+                  labelHidden
+                  type="number"
+                  value={discountValue}
+                  min={0}
+                  max={discountType === "PERCENTAGE" ? 100 : undefined}
+                  error={Boolean(valueError)}
+                  onChange={(val) => setDiscountValue(cleanDecimal(val))}
+                  autoComplete="off"
+                />
+              </div>
+              <div className="be-w-total">
+                <Select
+                  label="Discount type"
+                  labelHidden
+                  options={discountTypeOptions}
+                  value={discountType}
+                  onChange={setDiscountType}
+                />
+              </div>
+            </div>
+            {valueError && (
+              <Text as="p" variant="bodySm" tone="critical">{valueError}</Text>
+            )}
+            {!valueError && priceHint && (
+              <Text as="p" variant="bodySm" tone="caution">{priceHint}</Text>
+            )}
+            <div className="be-total">
+              <span>Bundle price</span>
+              <div className="be-total__end">
+                {savings >= 0.005 && (
+                  <>
+                    <span className="be-save">Save {formatMoney(savings, shopCurrency)}</span>
+                    <s>{formatMoney(subtotal, shopCurrency)}</s>
+                  </>
+                )}
+                <strong>{formatMoney(final, shopCurrency)}</strong>
+              </div>
+            </div>
+          </div>
+
+          <div className="be-card">
+            <EditorFold
+              id="text"
+              icon={EDITOR_ICONS.text}
+              help="Change the words customers see in the bundle box on your product page."
+              title="Widget text"
+              summary="Description, total price, button and note under the button"
+            >
               <BlockStack gap="400">
-                <Text as="h2" variant="headingMd">
-                  General information
-                </Text>
-                <TextField
-                  label="Bundle name"
-                  value={name}
-                  error={getNameFieldError(actionData, name)}
-                  onChange={setName}
-                  helpText="Bundle name will be displayed in checkout."
-                  autoComplete="off"
-                />
-                <TextField
-                  label="Title"
-                  value={title}
-                  onChange={setTitle}
-                  helpText="Title will be displayed in bundle widgets."
-                  autoComplete="off"
-                />
                 <TextField
                   label="Description"
                   value={description}
                   onChange={setDescription}
-                  helpText="Description will be displayed in bundle widgets under bundle title."
+                  helpText="Shown under the title."
                   autoComplete="off"
                 />
-              </BlockStack>
-            </Card>
-
-            {/* Widget fields */}
-            <Card>
-              <BlockStack gap="400">
-                <Text as="h2" variant="headingMd">
-                  Widget fields
-                </Text>
                 <TextField
                   label="Total price template"
                   value={totalPriceTemplate}
                   onChange={setTotalPriceTemplate}
-                  helpText="Customize the default price template above the call to action button."
+                  helpText="Customize the default price template above the button."
                   autoComplete="off"
                 />
-                <TextField
-                  label="Call to action button text"
-                  value={ctaButtonText}
-                  onChange={setCtaButtonText}
-                  helpText="Text displayed in add to cart button in the bundle."
-                  autoComplete="off"
-                />
-                <TextField
-                  label="Text under call to action button"
-                  value={textUnderCta}
-                  onChange={setTextUnderCta}
-                  helpText="Displayed under the add to cart button."
-                  autoComplete="off"
-                />
-              </BlockStack>
-            </Card>
-
-            {/* Bundle products */}
-            <Card>
-              <BlockStack gap="400">
-                <InlineStack align="space-between" blockAlign="center">
-                  <InlineStack gap="200" blockAlign="center">
-                    <Icon source={ProductFilledIcon} tone="subdued" />
-                    <Text as="h2" variant="headingMd">
-                      Bundle products
-                    </Text>
-                  </InlineStack>
-                  <Button icon={PlusIcon} onClick={openProductPicker}>
-                    Select products
-                  </Button>
-                </InlineStack>
-
-                {showProductsWarning && (
-                  <Banner tone="critical">
-                    <p>{MIN_BUNDLE_PRODUCTS_MESSAGE}</p>
-                  </Banner>
-                )}
-
-                {items.length === 0 ? (
-                  <Text as="p" tone="subdued">
-                    No products selected yet. Add at least two products to build a bundle.
-                  </Text>
-                ) : (
-                  <BlockStack gap="300">
-                    {items.map((item: any) => (
-                      <Box
-                        key={item.productId}
-                        padding="300"
-                        borderWidth="025"
-                        borderColor="border"
-                        borderRadius="200"
-                      >
-                        <InlineStack align="space-between" blockAlign="center" gap="300" wrap={false}>
-                          <InlineStack gap="300" blockAlign="center" wrap={false}>
-                            <Thumbnail
-                              source={item.image || ""}
-                              alt={item.title}
-                              size="small"
-                            />
-                            <BlockStack gap="0">
-                              <Text as="p" variant="bodyMd" fontWeight="semibold">
-                                {item.title}
-                              </Text>
-                              <Text as="p" variant="bodySm" tone="subdued">
-                                ${item.price.toFixed(2)} each
-                              </Text>
-                            </BlockStack>
-                          </InlineStack>
-
-                          <InlineStack gap="200" blockAlign="center" wrap={false}>
-                            <Box minWidth="90px">
-                              <TextField
-                                label="Qty"
-                                labelHidden
-                                type="number"
-                                value={String(item.quantity)}
-                                onChange={(val) =>
-                                  updateItem(item.productId, "quantity", parseInt(val, 10) || 1)
-                                }
-                                autoComplete="off"
-                              />
-                            </Box>
-                            <Button
-                              variant="plain"
-                              tone="critical"
-                              icon={DeleteIcon}
-                              accessibilityLabel={`Remove ${item.title}`}
-                              onClick={() => removeItem(item.productId)}
-                            />
-                          </InlineStack>
-                        </InlineStack>
-                      </Box>
-                    ))}
-                  </BlockStack>
-                )}
-              </BlockStack>
-            </Card>
-
-            {/* Bundle pricing */}
-            <Card>
-              <BlockStack gap="400">
-                <Text as="h2" variant="headingMd">
-                  Bundle pricing
-                </Text>
-                <InlineGrid columns={2} gap="400">
-                  <Select
-                    label="Discount"
-                    options={discountTypeOptions}
-                    value={discountType}
-                    onChange={setDiscountType}
-                  />
+                <div className="be-two">
                   <TextField
-                    label="Value"
-                    type="number"
-                    value={discountValue}
-                    onChange={setDiscountValue}
-                    suffix={discountType === "PERCENTAGE" ? "%" : "$"}
+                    label="Button text"
+                    value={ctaButtonText}
+                    onChange={setCtaButtonText}
+                    helpText="Text of the add to cart button."
                     autoComplete="off"
                   />
-                </InlineGrid>
-                <Divider />
-                <InlineStack align="space-between">
-                  <Text as="span" tone="subdued">
-                    Components subtotal
-                  </Text>
-                  <Text as="span" tone="subdued">
-                    ${subtotal.toFixed(2)}
-                  </Text>
-                </InlineStack>
-                <InlineStack align="space-between">
-                  <Text as="span" variant="headingSm">
-                    Bundle price
-                  </Text>
-                  <Text as="span" variant="headingSm">
-                    ${final.toFixed(2)}
-                  </Text>
-                </InlineStack>
+                  <TextField
+                    label="Text under the button"
+                    value={textUnderCta}
+                    onChange={setTextUnderCta}
+                    autoComplete="off"
+                  />
+                </div>
               </BlockStack>
-            </Card>
+            </EditorFold>
 
-            {/* Bundle settings */}
-            <Card>
-              <BlockStack gap="400">
-                <Text as="h2" variant="headingMd">
-                  Bundle settings
-                </Text>
+            <EditorFold
+              id="display"
+              icon={EDITOR_ICONS.eye}
+              help="Paused bundles give no discount and are not shown in your store. If more than one bundle is for the same product, the lowest priority number comes first."
+              title="Status and display"
+              summary={`${status === "ACTIVE" ? "Active" : "Paused"}, ${
+                showWidget ? "shown on product pages" : "hidden on product pages"
+              }, priority ${prioritySequence || 1}`}
+            >
+              <div className="be-three">
+                <Select
+                  label="Bundle status"
+                  options={statusOptions}
+                  value={status}
+                  onChange={setStatus}
+                  helpText="Pause it to stop applying discounts."
+                />
+                <Select
+                  label="Widget on product pages"
+                  options={showWidgetOptions}
+                  value={String(showWidget)}
+                  onChange={(val) => setShowWidget(val === "true")}
+                  helpText="Shown on the pages of the products in this bundle."
+                />
                 <TextField
                   label="Priority sequence"
                   type="number"
                   value={prioritySequence}
-                  onChange={setPrioritySequence}
-                  helpText="Bundler applies discount based on priority."
+                  min={1}
+                  onChange={(val) => setPrioritySequence(cleanWhole(val))}
+                  helpText="The lowest number is shown first."
                   autoComplete="off"
                 />
-                <Divider />
-                <InlineGrid columns={2} gap="400">
-                  <Select
-                    label="Bundle status"
-                    options={statusOptions}
-                    value={status}
-                    onChange={setStatus}
-                    helpText="Set the status to paused if you want to stop applying discounts."
-                  />
-                  <Select
-                    label="Show bundle widget for this bundle"
-                    options={showWidgetOptions}
-                    value={String(showWidget)}
-                    onChange={(val) => setShowWidget(val === "true")}
-                    helpText="Hide bundle widget on product pages."
-                  />
-                </InlineGrid>
-              </BlockStack>
-            </Card>
-          </BlockStack>
-        </Layout.Section>
+              </div>
+            </EditorFold>
+          </div>
+        </BlockStack>
 
-        {/* Widget Preview */}
-        <Layout.Section variant="oneThird">
-          <Box position="sticky" insetBlockStart="400">
-            <Card>
-              <BlockStack gap="200">
-                <Text as="h2" variant="headingMd">
-                  Widget preview
-                </Text>
-                <ClassicBundleWidgetPreview
-                  title={title}
-                  description={description}
-                  items={items}
-                  discountType={discountType}
-                  discountValue={parseFloat(discountValue) || 0}
-                  totalPriceTemplate={totalPriceTemplate}
-                  ctaButtonText={ctaButtonText}
-                  textUnderCta={textUnderCta}
-                />
-                  <Button icon={PlusIcon} onClick={openProductPicker}>
-                    Select products
-                  </Button>
-              </BlockStack>
-            </Card>
-          </Box>
-        </Layout.Section>
-      </Layout>
+        <div className="be-side">
+          <ClassicBundleWidgetPreview
+            title={title}
+            description={description}
+            items={items}
+            discountType={discountType}
+            discountValue={parseFloat(discountValue) || 0}
+            ctaButtonText={ctaButtonText}
+            textUnderCta={textUnderCta}
+            currency={shopCurrency}
+          />
+          {!isNew && <AddToThemeCard bundleType={bundle.bundleType} />}
+        </div>
+      </div>
     </Page>
   );
 }

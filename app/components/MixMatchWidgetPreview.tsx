@@ -1,5 +1,6 @@
-import { Text, BlockStack } from "@shopify/polaris";
 import { calcMixMatchTotal, type MixMatchTierInput } from "../utils/bundlePricing";
+import { formatMoney, type ShopCurrency } from "../utils/currency";
+import { EditorIcon, EDITOR_ICONS } from "./BundleEditorUI";
 
 interface MixMatchPreviewItem {
   productId: string;
@@ -20,14 +21,13 @@ interface MixMatchWidgetPreviewProps {
   tiers: MixMatchTierInput[];
   progressText: string;
   completeText: string;
+  totalPriceTemplate: string;
   ctaButtonText: string;
   textUnderCta: string;
+  currency: ShopCurrency;
 }
 
-function formatMoney(amount: number) {
-  return "$" + amount.toFixed(2);
-}
-
+/** The bundle box as customers see it. Colours match the store widget. */
 export function MixMatchWidgetPreview({
   bundleType,
   title,
@@ -40,200 +40,124 @@ export function MixMatchWidgetPreview({
   tiers,
   progressText,
   completeText,
+  totalPriceTemplate,
   ctaButtonText,
   textUnderCta,
+  currency,
 }: MixMatchWidgetPreviewProps) {
   if (items.length === 0) {
     return (
-      <div
-        style={{
-          border: "1px solid #e1e3e5",
-          borderRadius: "12px",
-          padding: "32px 16px",
-          textAlign: "center",
-        }}
-      >
-        <Text as="p" tone="subdued">
-          Select products to see the widget preview.
-        </Text>
+      <div className="mp">
+        <style dangerouslySetInnerHTML={{ __html: css }} />
+        <h2 className="mp-heading">Preview</h2>
+        <p className="mp-muted">Select products to see the widget preview.</p>
       </div>
     );
   }
 
   const isTiered = bundleType === "TIERED_MIX_MATCH";
   const sortedTiers = [...tiers].filter((t) => t.quantity > 0).sort((a, b) => a.quantity - b.quantity);
-  // The quantity the customer needs to unlock the first discount.
-  const target = isTiered ? sortedTiers[0]?.quantity || 2 : minItems || 2;
+  // Items needed for the first discount, worked out like the store widget does.
+  const target = Math.max(1, minItems, isTiered ? sortedTiers[0]?.quantity ?? 1 : 1);
 
   // Simulate a customer who has picked one item less than the target, so the
   // preview shows the progress message rather than an already-complete bundle.
   const simulatedCount = Math.max(1, Math.min(target - 1, items.length));
-  const selected = items.slice(0, simulatedCount);
-  const rules = { minItems, maxItems, discountType, discountValue };
   const { subtotal, final, unlocked } = calcMixMatchTotal(
-    selected.map((i) => i.price),
+    items.slice(0, simulatedCount).map((i) => i.price),
     bundleType,
-    rules,
+    { minItems, maxItems, discountType, discountValue },
     tiers,
   );
-  const remaining = Math.max(0, target - simulatedCount);
   const message = unlocked
     ? completeText
-    : progressText.replace(/\{\{remaining\}\}/g, String(remaining));
+    : progressText.replace(/\{\{remaining\}\}/g, String(Math.max(0, target - simulatedCount)));
+  const totalParts = (totalPriceTemplate || "Total: {{original_price}} {{discounted_price}}").split(
+    /(\{\{(?:original_price|discounted_price)\}\})/,
+  );
 
   return (
-    <div
-      style={{
-        border: "1px solid #e1e3e5",
-        borderRadius: "12px",
-        padding: "20px 16px",
-        background: "#fff",
-      }}
-    >
-      <BlockStack gap="200">
-        <Text as="h2" variant="headingMd" alignment="center" fontWeight="bold">
-          {title || "Mix & match and save!"}
-        </Text>
-        {description && (
-          <Text as="p" variant="bodySm" alignment="center" tone="subdued">
-            {description}
-          </Text>
-        )}
+    <div className="mp">
+      <style dangerouslySetInnerHTML={{ __html: css }} />
+      <h2 className="mp-heading">Preview</h2>
+      <div className="mp-box">
+        <p className="mp-title">{title || "Mix & match and save!"}</p>
+        {description && <p className="mp-muted">{description}</p>}
 
         {isTiered && sortedTiers.length > 0 && (
-          <div style={{ display: "flex", gap: "6px", justifyContent: "center", flexWrap: "wrap" }}>
+          <div className="mp-steps">
             {sortedTiers.map((t, idx) => (
-              <div
-                key={idx}
-                style={{
-                  border: "1px solid #1f8f4e",
-                  borderRadius: "16px",
-                  padding: "2px 10px",
-                  fontSize: "12px",
-                  color: "#1f8f4e",
-                }}
-              >
-                Buy {t.quantity}: {t.discountType === "PERCENTAGE" ? `${t.discountValue}%` : formatMoney(t.discountValue)} off
-              </div>
+              <span key={idx}>
+                Buy {t.quantity}: {t.discountType === "PERCENTAGE" ? `${t.discountValue}%` : formatMoney(t.discountValue, currency)} off
+              </span>
             ))}
           </div>
         )}
 
-        <div style={{ height: "6px", background: "#eee", borderRadius: "3px", overflow: "hidden" }}>
-          <div
-            style={{
-              width: `${Math.min(100, (simulatedCount / target) * 100)}%`,
-              height: "100%",
-              background: "#1f8f4e",
-            }}
-          />
+        <div className="mp-bar">
+          <span style={{ width: `${Math.min(100, (simulatedCount / target) * 100)}%` }} />
         </div>
-        <Text as="p" variant="bodySm" alignment="center">
-          {message}
-        </Text>
+        <p className="mp-message">{message}</p>
 
-        {/* All products, compact; scrolls once it outgrows ~2 rows. */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fill, minmax(84px, 1fr))",
-            gap: "6px",
-            marginTop: "4px",
-            maxHeight: "300px",
-            overflowY: "auto",
-            paddingRight: "2px",
-          }}
-        >
+        {/* Scrolls once it outgrows about two rows. */}
+        <div className="mp-grid">
           {items.map((item, idx) => {
             const isSelected = idx < simulatedCount;
             return (
-              <div
-                key={item.productId}
-                style={{
-                  border: `2px solid ${isSelected ? "#1f8f4e" : "#e1e3e5"}`,
-                  borderRadius: "8px",
-                  padding: "6px",
-                  textAlign: "center",
-                  minWidth: 0,
-                }}
-              >
-                <div
-                  style={{
-                    width: "100%",
-                    aspectRatio: "1",
-                    borderRadius: "6px",
-                    overflow: "hidden",
-                    background: "#f4f4f5",
-                    marginBottom: "4px",
-                  }}
-                >
-                  {item.image ? (
-                    <img
-                      src={item.image}
-                      alt={item.title}
-                      style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                    />
-                  ) : null}
-                </div>
-                <Text as="p" variant="bodySm" fontWeight="semibold" truncate>
-                  {item.title}
-                </Text>
-                <Text as="p" variant="bodySm" tone="subdued">
-                  {formatMoney(item.price)}
-                </Text>
-                <div
-                  style={{
-                    marginTop: "4px",
-                    borderRadius: "16px",
-                    padding: "3px",
-                    fontSize: "11px",
-                    fontWeight: 600,
-                    background: isSelected ? "#1f8f4e" : "#f1f1f1",
-                    color: isSelected ? "#fff" : "#333",
-                  }}
-                >
-                  {isSelected ? "Added ✓" : "Add"}
-                </div>
+              <div key={item.productId} className={`mp-item${isSelected ? " mp-item--on" : ""}`}>
+                <span className="mp-photo">
+                  {item.image ? <img src={item.image} alt="" /> : <EditorIcon d={EDITOR_ICONS.image} />}
+                </span>
+                <p className="mp-name" title={item.title}>{item.title}</p>
+                <p>{formatMoney(item.price, currency)}</p>
+                <span className="mp-add">{isSelected ? "Added" : "Add"}</span>
               </div>
             );
           })}
         </div>
-        <div style={{ textAlign: "center" }}>
-          <Text as="span" fontWeight="semibold">
-            Total:
-          </Text>
-          {subtotal > final && (
-            <Text as="span" tone="subdued">
-              {" "}
-              <s>{formatMoney(subtotal)}</s>
-            </Text>
-          )}
-          <Text as="span" fontWeight="semibold">
-            {" "}
-            {formatMoney(final)}
-          </Text>
-        </div>
 
-        <div
-          style={{
-            marginTop: "8px",
-            background: unlocked ? "#1f8f4e" : "#9bbfa9",
-            color: "#fff",
-            borderRadius: "24px",
-            padding: "12px",
-            textAlign: "center",
-            fontWeight: 600,
-          }}
-        >
+        <p className="mp-total">
+          {totalParts.map((part, idx) =>
+            part === "{{original_price}}" ? (
+              subtotal - final >= 0.005 && <s key={idx}>{formatMoney(subtotal, currency)}</s>
+            ) : part === "{{discounted_price}}" ? (
+              <span key={idx}>{formatMoney(final, currency)}</span>
+            ) : (
+              part
+            ),
+          )}
+        </p>
+        <div className={`mp-button${unlocked ? " mp-button--on" : ""}`} aria-hidden="true">
           {ctaButtonText || "Add bundle to cart"}
         </div>
-
-        {textUnderCta && (
-          <Text as="p" variant="bodySm" alignment="center" tone="subdued">
-            {textUnderCta}
-          </Text>
-        )}
-      </BlockStack>
+        {textUnderCta && <p className="mp-muted">{textUnderCta}</p>}
+      </div>
     </div>
   );
 }
+
+const css = `
+.mp { background: #fff; border: 1px solid #e6e6ea; border-radius: 14px; box-shadow: 0 1px 2px rgba(20, 20, 40, 0.04); padding: 20px; color: #303030; }
+.mp p { margin: 0; overflow-wrap: anywhere; }
+.mp-heading { margin: 0 0 14px; font-size: 14px; line-height: 20px; font-weight: 650; }
+.mp-box { text-align: center; }
+.mp-title { font-size: 16px; line-height: 22px; font-weight: 650; }
+.mp-muted { color: #616161; }
+.mp-steps { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 12px; }
+.mp-steps span { border: 1px solid #1f8f4e; border-radius: 14px; padding: 1px 9px; color: #1f8f4e; font-size: 12px; }
+.mp-bar { height: 6px; margin: 14px 0 8px; border-radius: 3px; background: #ebebee; overflow: hidden; }
+.mp-bar span { display: block; height: 100%; border-radius: 3px; background: #1f8f4e; }
+.mp-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 14px 0; max-height: 364px; overflow-y: auto; }
+.mp-item { min-width: 0; padding: 7px; border: 1.5px solid #e1e3e5; border-radius: 10px; font-size: 12px; line-height: 16px; }
+.mp-item--on { border-color: #1f8f4e; }
+.mp-photo { display: grid; place-items: center; width: 100%; aspect-ratio: 1; margin-bottom: 6px; border-radius: 7px; background: #f4f4f6; color: #9a94b8; overflow: hidden; }
+.mp-photo img { width: 100%; height: 100%; object-fit: contain; min-height: 0; }
+.mp-photo svg { width: 22px; height: 22px; }
+.mp .mp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.mp-add { display: block; margin-top: 6px; padding: 3px; border-radius: 14px; background: #f1f1f1; font-weight: 600; }
+.mp-item--on .mp-add { background: #1f8f4e; color: #fff; }
+.mp-total { font-weight: 650; }
+.mp-total s { color: #616161; font-weight: 400; }
+.mp-button { margin: 12px 0 8px; padding: 11px; border-radius: 22px; background: #9bbfa9; color: #fff; font-weight: 600; }
+.mp-button--on { background: #1f8f4e; }
+`;

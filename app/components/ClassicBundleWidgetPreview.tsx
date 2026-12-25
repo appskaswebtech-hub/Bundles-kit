@@ -1,6 +1,6 @@
-import { Fragment } from "react";
-import { Text, BlockStack } from "@shopify/polaris";
 import { calcBundleTotal } from "../utils/bundlePricing";
+import { formatMoney, type ShopCurrency } from "../utils/currency";
+import { EditorIcon, EDITOR_ICONS } from "./BundleEditorUI";
 
 interface ClassicBundleItem {
   productId: string;
@@ -16,32 +16,21 @@ interface ClassicBundleWidgetPreviewProps {
   items: ClassicBundleItem[];
   discountType: string;
   discountValue: number;
-  totalPriceTemplate: string;
   ctaButtonText: string;
   textUnderCta: string;
+  currency: ShopCurrency;
 }
 
-function formatMoney(amount: number) {
-  return "$" + amount.toFixed(2);
-}
-
-function resolveTotalTemplate(template: string, original: string, discounted: string) {
-  return template
-    .replace(/\{\{original_price\}\}/g, original)
-    .replace(/\{\{discounted_price\}\}/g, discounted)
-    .replace(/\{original_price\}/g, original)
-    .replace(/\{discounted_price\}/g, discounted);
-}
-
+/** The bundle box as customers see it. Colours match the store widget. */
 export function ClassicBundleWidgetPreview({
   title,
   description,
   items,
   discountType,
   discountValue,
-  totalPriceTemplate,
   ctaButtonText,
   textUnderCta,
+  currency,
 }: ClassicBundleWidgetPreviewProps) {
   const { subtotal, final } = calcBundleTotal(
     items.map((i) => ({ price: i.price, defaultQuantity: i.quantity })),
@@ -50,174 +39,78 @@ export function ClassicBundleWidgetPreview({
   );
   // Same discount ratio applied to every item, so per-item prices always add up to the total.
   const ratio = subtotal > 0 ? final / subtotal : 1;
-
-  if (items.length === 0) {
-    return (
-      <div
-        style={{
-          border: "1px solid #e1e3e5",
-          borderRadius: "12px",
-          padding: "32px 16px",
-          textAlign: "center",
-        }}
-      >
-        <Text as="p" tone="subdued">
-          Select at least two products to see the widget preview.
-        </Text>
-      </div>
-    );
-  }
-
-  // const totalLine = 
-  //   final < subtotal - 0.005
-  //     ? resolveTotalTemplate(totalPriceTemplate, formatMoney(subtotal), formatMoney(final))
-  //     : `Total: ${formatMoney(final)}`;
-
-  // The preview card is narrow: up to three products share one row, more wrap.
-  const compact = items.length > 2;
-  const imageSize = compact ? 60 : 88;
-  const plusSize = compact ? 20 : 28;
-
-   const totalLine =  formatMoney(subtotal);
-   const totalLine1 =  formatMoney(final);
+  const hasSavings = final < subtotal - 0.005;
+  // Two or four products look best in pairs, the rest three in a row.
+  const columns = items.length === 1 ? 1 : items.length === 2 || items.length === 4 ? 2 : 3;
 
   return (
-    <div
-      style={{
-        border: "1px solid #e1e3e5",
-        borderRadius: "12px",
-        padding: "20px 16px",
-        background: "#fff",
-      }}
-    >
-      <BlockStack gap="200">
-        <Text as="h2" variant="headingMd" alignment="center" fontWeight="bold">
-          {title || "Get a discount!"}
-        </Text>
-        {description && (
-          <Text as="p" variant="bodySm" alignment="center" tone="subdued">
-            {description}
-          </Text>
-        )}
-
-        <div
-          style={{
-            display: "flex",
-            alignItems: "flex-start",
-            justifyContent: "center",
-            flexWrap: "wrap",
-            rowGap: "12px",
-            margin: compact ? "12px -10px 0" : "12px 0 0",
-          }}
-        >
-          {items.map((item, idx) => {
-            const itemOriginal = item.price * item.quantity;
-            const itemDiscounted = itemOriginal * ratio;
-            const hasSavings = itemDiscounted < itemOriginal - 0.005;
-
-            return (
-              <Fragment key={item.productId}>
-                {idx > 0 && (
-                  <div
-                    style={{
-                      width: `${plusSize}px`,
-                      height: `${plusSize}px`,
-                      borderRadius: "50%",
-                      background: "#1f8f4e",
-                      color: "#fff",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      fontSize: compact ? "13px" : "16px",
-                      fontWeight: 700,
-                      // Centered on the product image, not the whole column.
-                      margin: `${(imageSize - plusSize) / 2}px 2px 0`,
-                      flexShrink: 0,
-                    }}
-                  >
-                    +
+    <div className="cp">
+      <style dangerouslySetInnerHTML={{ __html: css }} />
+      <h2 className="cp-heading">Preview</h2>
+      {items.length === 0 ? (
+        <p className="cp-empty">Select at least two products to see the widget preview.</p>
+      ) : (
+        <>
+          <p className="cp-title">{title || "Get a discount!"}</p>
+          {description && <p className="cp-note">{description}</p>}
+          <div className={`cp-items cp-items--${columns}`}>
+            {items.map((item, idx) => {
+              const original = item.price * item.quantity;
+              return (
+                <div className="cp-item" key={item.productId}>
+                  <div className="cp-frame">
+                    <div className="cp-photo">
+                      {item.image ? <img src={item.image} alt="" /> : <EditorIcon d={EDITOR_ICONS.image} />}
+                    </div>
+                    {idx % columns > 0 && <span className="cp-plus" aria-hidden="true">+</span>}
                   </div>
-                )}
-                <div
-                  style={{
-                    textAlign: "center",
-                    flex: `1 1 ${compact ? 68 : 90}px`,
-                    minWidth: 0,
-                    maxWidth: "120px",
-                    overflowWrap: "break-word",
-                  }}
-                >
-                  <div
-                    style={{
-                      width: `${imageSize}px`,
-                      height: `${imageSize}px`,
-                      margin: "0 auto 8px",
-                      borderRadius: "8px",
-                      overflow: "hidden",
-                      background: "#f4f4f5",
-                      border: "1px solid #e1e3e5",
-                    }}
-                  >
-                    {item.image ? (
-                      <img
-                        src={item.image}
-                        alt={item.title}
-                        style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                      />
-                    ) : null}
-                  </div>
-                  <Text as="p" variant="bodySm" fontWeight="semibold">
-                   <u> {item.title}</u>
-                  </Text>
-                  <div style={{ marginTop: "2px" }}>
-                    {hasSavings && (
-                      <Text as="span" variant="bodySm" tone="subdued">
-                        <s>{formatMoney(itemOriginal)}</s>{" "}
-                      </Text>
-                    )}
-                    <Text as="span" variant="bodySm" fontWeight="semibold">
-                      {formatMoney(itemDiscounted)}
-                    </Text>
+                  <p className="cp-name" title={item.title}>
+                    {item.quantity > 1 && `${item.quantity} × `}
+                    {item.title}
+                  </p>
+                  <div className="cp-price">
+                    {hasSavings && <s>{formatMoney(original, currency)}</s>}
+                    <strong>{formatMoney(original * ratio, currency)}</strong>
                   </div>
                 </div>
-              </Fragment>
-            );
-          })}
-        </div>
-        <div style={{textAlign:"center"}} >
-          <Text as="span"  fontWeight="semibold">
-             Total: 
-         </Text>
-         { subtotal > final &&(
-         <Text as="span" tone="subdued">
-           {" "}<s>{totalLine}</s>
-          </Text>
-          )}
-          <Text as="span" fontWeight="semibold">
-         {" "}{totalLine1}
-          </Text>
-      </div>
-
-        <div
-          style={{
-            marginTop: "8px",
-            background: "#1f8f4e",
-            color: "#fff",
-            borderRadius: "24px",
-            padding: "12px",
-            textAlign: "center",
-            fontWeight: 600,
-          }}
-        >
-          {ctaButtonText || "Add to cart"}
-        </div>
-
-        {textUnderCta && (
-          <Text as="p" variant="bodySm" alignment="center" tone="subdued">
-            {textUnderCta}
-          </Text>
-        )}
-      </BlockStack>
+              );
+            })}
+          </div>
+          {/* The storefront widget always shows the total like this. */}
+          <p className="cp-total">
+            Total: {hasSavings && <s>{formatMoney(subtotal, currency)}</s>}{" "}
+            <strong>{formatMoney(final, currency)}</strong>
+          </p>
+          <div className="cp-cart" aria-hidden="true">{ctaButtonText || "Add to cart"}</div>
+          {textUnderCta && <p className="cp-note">{textUnderCta}</p>}
+        </>
+      )}
     </div>
   );
 }
+
+const css = `
+.cp { background: #fff; border: 1px solid #e6e6ea; border-radius: 14px; box-shadow: 0 1px 2px rgba(20, 20, 40, 0.04); padding: 20px; color: #303030; }
+.cp p { margin: 0; overflow-wrap: anywhere; }
+.cp s { color: #c0396b; font-weight: 400; }
+.cp-heading { margin: 0; font-size: 14px; font-weight: 650; }
+.cp .cp-empty { margin-top: 14px; color: #616161; }
+.cp .cp-title { margin-top: 14px; font-size: 17px; line-height: 24px; font-weight: 700; text-align: center; }
+.cp .cp-note { margin-top: 4px; color: #616161; text-align: center; }
+.cp-items { display: grid; gap: 12px; margin-top: 14px; }
+.cp-items--1 { grid-template-columns: minmax(0, 160px); justify-content: center; }
+.cp-items--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cp-items--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cp-item { display: flex; flex-direction: column; min-width: 0; padding: 6px; border: 1px solid #e1e3e5; border-radius: 6px; text-align: center; }
+.cp-frame { position: relative; }
+.cp-photo { display: grid; place-items: center; aspect-ratio: 4 / 5; border-radius: 4px; background: #f4f4f6; color: #9a94b8; overflow: hidden; }
+.cp-photo img { width: 100%; height: 100%; min-height: 0; object-fit: cover; display: block; }
+.cp-photo svg { width: 24px; height: 24px; }
+/* Sits in the middle of the space between two cards. */
+.cp-plus { position: absolute; top: 50%; left: -13px; transform: translate(-50%, -50%); display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #1f8f4e; color: #fff; font-size: 17px; line-height: 1; font-weight: 700; }
+.cp .cp-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 8px 0 4px; font-size: 13px; line-height: 17px; font-weight: 650; }
+.cp-price { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 6px; margin-top: auto; padding-bottom: 4px; font-size: 12px; line-height: 17px; }
+.cp-items--3 .cp-name { font-size: 12px; line-height: 16px; }
+.cp .cp-total { margin-top: 16px; font-size: 15px; font-weight: 650; text-align: center; }
+.cp-cart { margin-top: 12px; padding: 11px; border-radius: 22px; background: #1f8f4e; color: #fff; font-weight: 600; text-align: center; overflow-wrap: anywhere; }
+`;

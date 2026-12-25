@@ -26,6 +26,8 @@ import {
   Popover,
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
+import { useThemeWidget } from "../utils/themeWidget";
+import { cleanColor, COLOR_FIELDS, COLOR_MESSAGE, isColor } from "../utils/color";
 import db from "../db.server";
 import { getShopPlanFromDB } from "../utils/planUtils";
 
@@ -104,6 +106,12 @@ return json({
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { session } = await authenticate.admin(request);
   const formData = await request.formData();
+  // Same check as on the page.
+  for (const field of COLOR_FIELDS) {
+    const color = cleanColor(formData.get(field));
+    if (!isColor(color)) return json({ success: false, error: COLOR_MESSAGE }, { status: 400 });
+    formData.set(field, color);
+  }
   const widgetType = formData.get("widgetType") as string ?? " ";
   // ✅ Correct table — Shop (not widgetSettings)
   let shopRecord = await db.shop.findUnique({
@@ -218,10 +226,15 @@ function ColorInput({
           labelHidden
           value={value}
           onChange={onChange}
+          onBlur={() => onChange(cleanColor(value))}
+          error={!isColor(value)}
           autoComplete="off"
-          maxLength={7}
+          maxLength={9}
         />
       </InlineStack>
+      {!isColor(value) && (
+        <Text as="p" variant="bodySm" tone="critical">{COLOR_MESSAGE}</Text>
+      )}
     </BlockStack>
   );
 }
@@ -379,7 +392,7 @@ function LivePreview({ form }: { form: SettingsForm }) {
 
       {/* Branding */}
       {!form.brandingRemoved && (
-        <div style={{ textAlign: "center", fontSize: "10px", color: "#d1d5db", padding: "6px 0 10px" }}>
+        <div style={{ textAlign: "center", fontSize: "11px", color: "#757575", padding: "6px 0 10px" }}>
           Powered by BundleKit
         </div>
       )}
@@ -392,6 +405,7 @@ function LivePreview({ form }: { form: SettingsForm }) {
 
 export default function Settings() {
   const { settings, shop, isAdvanced, widgetType } = useLoaderData<typeof loader>();
+  const themeWidget = useThemeWidget("QUANTITY_BREAKS");
   const actionData = useActionData<typeof action>();
   const submit = useSubmit();
   const navigation = useNavigation();
@@ -409,7 +423,8 @@ export default function Settings() {
   margin_top: settings.margin_top,
   margin_bottom: settings.margin_bottom,
 
-  brandingRemoved: settings.brandingRemoved,
+  // Below Advanced the store always shows the branding.
+  brandingRemoved: isAdvanced && settings.brandingRemoved,
 });
   const [toastActive, setToastActive] = useState(false);
 
@@ -417,6 +432,12 @@ export default function Settings() {
     setForm((prev) => ({ ...prev, [field]: val }));
 
  const handleSave = () => {
+  if (!COLOR_FIELDS.every((field) => isColor(form[field]))) {
+    document
+      .querySelector(".qb-colors [aria-invalid=true]")
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    return;
+  }
   const fd = new FormData();
 
   fd.append("widgetType", widgetType);
@@ -605,7 +626,7 @@ const ICONS = {
         title="Quantity break colors"
         backAction={{
           content: "Settings",
-          url: "/app/settings1",
+          url: "/app/settings",
         }}
         primaryAction={{
           content: "Save settings",
@@ -703,7 +724,7 @@ const ICONS = {
                           <Text as="p" variant="bodyMd">
                             Remove "Powered by BundleKit" branding by upgrading
                             to Advanced or emailing{" "}
-                            <strong>verify@bundler.app</strong>.
+                            <strong>apps.kaswebtech@gmail.com</strong>.
                           </Text>
                         </Banner>
                       )}
@@ -734,16 +755,16 @@ const ICONS = {
                     <BlockStack gap="400">
                       <div className="qb-head">
                         <span className="qb-chip"><Ico d={ICONS.code} /></span>
-                        <Text variant="headingMd" as="h2">App Embed</Text>
+                        <Text variant="headingMd" as="h2">Show it in your store</Text>
                       </div>
                       <Divider />
                       <Text variant="bodyMd" as="p">
-                        Enable the BundleKit block in your theme editor and place
-                        it above the Add to Cart button on your product pages.
+                        Opens your theme editor with the widget already added. Move it above
+                        the Add to cart button and press Save.
                       </Text>
                       <Button
-                        url={`https://${shop}/admin/themes/current/editor?context=apps`}
-                        external
+                        url={themeWidget?.url ?? `https://${shop}/admin/themes/current/editor?template=product`}
+                        target="_blank"
                         variant="primary"
                       >
                         Open Theme Editor →

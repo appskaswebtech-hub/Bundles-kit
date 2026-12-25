@@ -26,6 +26,7 @@ import {
   Tooltip,
   Icon,
 } from "@shopify/polaris";
+import { cleanDecimal } from "../utils/numberField";
 import { TitleBar, useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
 import {
@@ -461,7 +462,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const description = formData.get("description") as string;
   const discountType  = formData.get("discountType") as string;
   const discountValue = formData.get("discountValue")
-    ? parseFloat(formData.get("discountValue") as string)
+    ? Math.max(0, parseFloat(formData.get("discountValue") as string) || 0)
     : null;
   const freeProductId = formData.get("freeProductId") as string | null;
   const items: PickedItem[] = JSON.parse((formData.get("items") as string) || "[]");
@@ -804,12 +805,12 @@ function BundleFormModal({
               value={discountType} onChange={setDiscountType} />
             {discountType === "PERCENTAGE" && (
               <TextField label="Discount Percentage" type="number" value={discountValue}
-                onChange={setDiscountValue} suffix="%" min={1} max={100} autoComplete="off"
+                onChange={(val) => setDiscountValue(cleanDecimal(val))} suffix="%" min={1} max={100} autoComplete="off"
                 placeholder="e.g. 20" helpText="Customers will see this percentage saved at checkout" />
             )}
             {discountType === "FIXED_AMOUNT" && (
               <TextField label="Amount Off" type="number" value={discountValue}
-                onChange={setDiscountValue} prefix="$" min={0} autoComplete="off"
+                onChange={(val) => setDiscountValue(cleanDecimal(val))} prefix="$" min={0} autoComplete="off"
                 placeholder="e.g. 10.00" helpText="Fixed dollar amount deducted from the bundle total" />
             )}
             {discountType === "FREE_PRODUCT" && (

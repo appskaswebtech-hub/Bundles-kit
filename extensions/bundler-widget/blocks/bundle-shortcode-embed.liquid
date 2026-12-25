@@ -11,6 +11,7 @@
     moneyFormat: {{ 123456789 | money | strip_html | json }},
     currencySymbol: {{ cart.currency.symbol | json }},
     addToCartText: {{ block.settings.add_to_cart_text | default: "Add to cart" | json }},
+    chooseProductText: {{ block.settings.choose_product_text | default: "Choose a product" | json }},
     soldOutText: {{ block.settings.sold_out_text | default: "Sold out" | json }},
     redirectToCart: {{ block.settings.redirect_to_cart | json }}
   };
@@ -34,6 +35,12 @@
       "id": "add_to_cart_text",
       "label": "Add to cart button text",
       "default": "Add to cart"
+    },
+    {
+      "type": "text",
+      "id": "choose_product_text",
+      "label": "Choose a product text",
+      "default": "Choose a product"
     },
     {
       "type": "text",

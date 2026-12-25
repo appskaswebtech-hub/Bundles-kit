@@ -219,7 +219,7 @@ export default function Settings() {
 
       <Page
         title={titleName}
-        backAction={{ content: "Settings", url: "/app/settings1" }}
+        backAction={{ content: "Settings", url: "/app/settings" }}
         primaryAction={{
           content: "Save",
           loading: isSaving,

@@ -9,7 +9,6 @@ export const bundleSummaryCount = {
 } as const;
 
 type SummaryBundle = {
-  name: string;
   bundleType: string;
   _count: Record<keyof typeof bundleSummaryCount.select, number>;
 };
@@ -18,7 +17,7 @@ type SummaryBundle = {
  * Subtitle for a bundle in the admin lists: the number of products for
  * product-based bundles, the number of breaks for quantity/volume bundles.
  */
-export function bundleSummary({ name, bundleType, _count }: SummaryBundle) {
+export function bundleSummary({ bundleType, _count }: SummaryBundle) {
   let products: number;
   switch (bundleType) {
     case "CLASSIC_BUNDLE":
@@ -32,7 +31,9 @@ export function bundleSummary({ name, bundleType, _count }: SummaryBundle) {
       products = _count.standaloneBundleItems;
       break;
     default:
-      return `${_count.quantityBreaks} ${name}`;
+      return `${_count.quantityBreaks} ${
+        bundleType === "QUANTITY_BREAKS" ? "quantity break" : "volume discount"
+      }${_count.quantityBreaks === 1 ? "" : "s"}`;
   }
   return `${products} product${products === 1 ? "" : "s"}`;
 }

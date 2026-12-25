@@ -1,5 +1,6 @@
 import  prisma  from "../db.server";
 import type { Bundle, QuantityBreak } from "@prisma/client";
+import { getShopPlanFromDB } from "../utils/planUtils";
 
 // CREATE
 export async function createBundle(
@@ -245,5 +246,15 @@ export async function getShopColors(shopDomain: string, widgetType: string) {
   return settings ?? getDefaults();
 }
 
-
-
+/**
+ * "Powered by BundleKit" under the store widget. Only the Advanced plan can
+ * hide it, so a setting saved before a downgrade has no effect.
+ */
+export async function shouldShowBranding(shopDomain: string, widgetType: string) {
+  if ((await getShopPlanFromDB(shopDomain)).key !== "advanced") return true;
+  const settings = await prisma.shopSetting.findFirst({
+    where: { shop: { shopDomain }, widgetType },
+    select: { brandingRemoved: true },
+  });
+  return !settings?.brandingRemoved;
+}

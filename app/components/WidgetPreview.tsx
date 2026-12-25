@@ -1,269 +1,115 @@
-import {
-  Card,
-  BlockStack,
-  Text,
-  InlineStack,
-  Badge,
-  Box,
-  Icon,
-} from "@shopify/polaris";
-import { CheckIcon } from "@shopify/polaris-icons";
+import { useState } from "react";
 import {
   calculateDiscountedPrice,
-  formatPrice,
   formatSavingsText,
 } from "../utils/price-calculator";
-import { useState } from "react";
-// ── Template resolver ──
-function resolveTemplate(str: string, qb: QuantityBreak): string {
-  if (!str) return "";
-  const discountUnit = qb.discountType === "PERCENTAGE" ? "%" : "$";
-  return str
-    .replace(/\{\{(quantity|min_value)\}\}/g, String(qb.quantity))
-    .replace(/\{\{max_quantity\}\}/g, String(qb.maxQuantity || ""))
-    .replace(/\{\{discount_value\}\}/g, String(qb.discountValue))
-    .replace(/\{\{discount_unit\}\}/g, discountUnit);
-}
+import { formatMoney, type ShopCurrency } from "../utils/currency";
 
-interface QuantityBreak {
+export interface QuantityBreak {
   quantity: number;
-  maxQuantity: number;
+  maxQuantity: number | null;
   discountType: string;
   discountValue: number;
   description: string;
   savingsText: string;
-  freeShipping?: boolean;
 }
 
 interface WidgetPreviewProps {
   title: string;
   breaks: QuantityBreak[];
   basePrice?: number;
-  currency?: string;
-  colors?: {
-    primary?: string;
-    secondary?: string;
-    accent?: string;
-  };
+  currency?: ShopCurrency;
+  /** Product whose price is used; without it the preview says it's an example. */
+  product?: { title: string; image: string | null };
+}
+
+export function resolveDescription(qb: QuantityBreak): string {
+  return (qb.description || "")
+    .replace(/\{\{(quantity|min_value)\}\}/g, String(qb.quantity))
+    .replace(/\{\{max_quantity\}\}/g, String(qb.maxQuantity || ""))
+    .replace(/\{\{discount_value\}\}/g, String(qb.discountValue))
+    .replace(/\{\{discount_unit\}\}/g, qb.discountType === "PERCENTAGE" ? "%" : "$");
 }
 
 export function WidgetPreview({
   title,
   breaks,
   basePrice = 29.99,
-  currency = "USD",
-  colors = {
-    primary: "#2e2e30",
-    secondary: "#47C1BF",
-    accent: "#00848E",
-  },
+  currency = { currencyCode: "USD", moneyFormat: null },
+  product,
 }: WidgetPreviewProps) {
   const [selectedIndex, setSelectedIndex] = useState(0);
-
-  // Sort breaks by quantity
   const sortedBreaks = [...breaks].sort((a, b) => a.quantity - b.quantity);
 
   return (
-    <div style={{ position: "sticky", top: "20px" }}>
-      <Card>
-        <BlockStack gap="400">
-          {/* Preview Header */}
-          <InlineStack align="space-between" blockAlign="center">
-            <Text as="h2" variant="headingMd" fontWeight="semibold">
-              Widget preview
-            </Text>
-            <div
-              style={{
-                backgroundColor: "#5b2ed8e0",
-                color: "#fff",
-                display: "inline-block",
-                borderRadius: "8px",
-                padding: "1px 18px",
-                
-              }}
-            >
-              <span>Live Preview...</span>
-            </div>
-          </InlineStack>
+    <div className="wp">
+      <style dangerouslySetInnerHTML={{ __html: previewCss }} />
+      <h2 className="wp-heading">Preview</h2>
+      <div className="wp-product">
+        <div className="wp-photo">
+          {product?.image && <img src={product.image} alt="" />}
+        </div>
+        <div>
+          <strong>{product?.title ?? "Your product"}</strong>
+          <div>
+            {formatMoney(basePrice, currency)}
+            {!product && <span className="wp-muted"> (example price)</span>}
+          </div>
+        </div>
+      </div>
 
-          {/* Widget Container */}
-          <Box
-        
-          >
-            <BlockStack gap="200">
-              {/* Title */}
-              <Box
-                padding="300"
-              >
-                <Text as="p">{title || "-BUY IN BULK AND GET A DISCOUNT!-"}</Text>
-              </Box>
+      {title && <p className="wp-title">{title}</p>}
 
-              {/* Quantity Breaks List */}
-              <BlockStack gap="300" >
-                {sortedBreaks.map((breakItem, index) => {
-                  const calculation = calculateDiscountedPrice(
-                    basePrice,
-                    breakItem.quantity,
-                    breakItem.discountType,
-                    breakItem.discountValue,
-                  );
-                  const resolvedDescription = resolveTemplate(
-                    breakItem.description,
-                    breakItem,
-                  );
-                  const isSelected = index === selectedIndex;
-                  const hasSavings = calculation.savings > 0;
+      {sortedBreaks.map((qb, index) => {
+        const price = calculateDiscountedPrice(
+          basePrice,
+          qb.quantity,
+          qb.discountType,
+          qb.discountValue,
+        );
+        const savings =
+          price.savings >= 0.005
+            ? formatSavingsText(qb.savingsText || "", qb.discountType, qb.discountValue, price)
+            : "";
+        const selected = index === selectedIndex;
 
-                  return (
-                    <Box
-                      key={index}
-                      borderWidth="025"
-                      borderColor={isSelected ? "border-brand" : "border"}
-                      onClick={() => setSelectedIndex(index)}
-                      style={{
-                        cursor: "pointer",
-                        transition: "all 0.2s ease",
-                        // boxShadow: isSelected
-                        //   ? `0 0 0 2px ${colors.primary}`
-                        //   : "none",
-                        boxShadow: "0 0 0 2px #8ebdd829",
-                        padding: "13px",
-                        borderRadius: "5px",
-                        backgroundColor: "#acdffd29",
-                        position:"relative"
-                      }}
-                    >
-                      {calculation.savingsPercentage > 0 && (
-                        <div
-                          style={{
-                            backgroundColor: "#5b2ed8e0",
-                            color: "#fff",
-                            display: "inline-block",
-                            borderRadius: "5px",
-                            padding: "1px 8px",
-                            transform: "translatex(184px) rotate(5deg)",
-                            position: "absolute",
-                            top: "-13px"
+        return (
+          <label key={index} className={`wp-option${selected ? " wp-option--selected" : ""}`}>
+            <input
+              type="radio"
+              name="wp-option"
+              checked={selected}
+              onChange={() => setSelectedIndex(index)}
+            />
+            <span className="wp-text">{resolveDescription(qb)}</span>
+            <span className="wp-price">
+              <strong>{formatMoney(price.discountedPrice, currency)}</strong>
+              {price.savings >= 0.005 && <s>{formatMoney(price.originalPrice, currency)}</s>}
+            </span>
+            {savings && <span className="wp-badge">{savings}</span>}
+          </label>
+        );
+      })}
 
-                          }}
-                        >
-                          <span >
-                            {breakItem.discountType === "PERCENTAGE"
-                              ? `Save ${Math.round(calculation.savingsPercentage)}%`
-                              : breakItem.discountType === "FIXED_AMOUNT" ||
-                                  breakItem.discountType === "FIXED_PRICE"
-                                ? `Save $${calculation.savings.toFixed(2)}`
-                                : `Save ${Math.round(calculation.savingsPercentage)}%`}
-                          </span>
-                        </div>
-                      )}
-
-                      <InlineStack
-                        align="space-between"
-                        blockAlign="start"
-                        wrap={false}
-                      >
-                        {/* Left Side: Radio + Description */}
-                        <InlineStack gap="400" blockAlign="start" wrap={false}>
-                          {/* Custom Radio Button */}
-                          <div
-                            style={{
-                              width: "20px",
-                              height: "20px",
-                              minWidth: "20px",
-                              border: `1px solid ${isSelected ? colors.primary : "#8C9196"}`,
-                              borderRadius: "50%",
-                              backgroundColor: isSelected
-                                ? colors.primary
-                                : "transparent",
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              marginTop: "2px",
-                            }}
-                          >
-                            {isSelected && (
-                              <div
-                                style={{
-                                  width: "8px",
-                                  height: "8px",
-                                  backgroundColor: "white",
-                                  borderRadius: "50%",
-                                }}
-                              />
-                            )}
-                          </div>
-
-                          {/* Description */}
-
-                          <BlockStack gap="100">
-                            <Text
-                              as="span"
-                              variant="bodyLg"
-                              fontWeight="semibold"
-                            >
-                              {/* {breakItem.description} */}
-                              {resolvedDescription}
-                            </Text>
-                            {breakItem.freeShipping && (
-                              <InlineStack gap="100" blockAlign="center">
-                                <Icon source={CheckIcon} tone="success" />
-                                <Text as="span" variant="bodySm" tone="success">
-                                  Free shipping
-                                </Text>
-                              </InlineStack>
-                            )}
-                          </BlockStack>
-                        </InlineStack>
-
-                        {/* Right Side: Pricing */}
-                        <BlockStack gap="100" align="end">
-                          <InlineStack
-                            gap="200"
-                            blockAlign="center"
-                            align="end"
-                          >
-                            <Text
-                              as="span"
-                              variant="headingMd"
-                              fontWeight="bold"
-                            >
-                              {formatPrice(
-                                calculation.discountedPrice,
-                                currency,
-                              )}
-                            </Text>
-                          </InlineStack>
-                          {hasSavings && (
-                            <InlineStack
-                              gap="200"
-                              blockAlign="center"
-                              align="end"
-                            >
-                              <Text as="span" variant="bodySm" tone="subdued">
-                                <s>
-                                  {formatPrice(
-                                    calculation.originalPrice,
-                                    currency,
-                                  )}
-                                </s>
-                              </Text>
-                            
-                            </InlineStack>
-                          )}
-                        </BlockStack>
-                      </InlineStack>
-                    </Box>
-                  );
-                })}
-              </BlockStack>
-
-             
-            </BlockStack>
-          </Box>
-
-        </BlockStack>
-      </Card>
+      <div className="wp-cart" aria-hidden="true">Add to cart</div>
     </div>
   );
 }
+
+export const previewCss = `
+.wp { background: #fff; border: 1px solid #e6e6ea; border-radius: 14px; box-shadow: 0 1px 2px rgba(20, 20, 40, 0.04); padding: 20px; color: #303030; }
+.wp-heading { margin: 0; font-size: 14px; font-weight: 650; }
+.wp-product { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding-bottom: 16px; border-bottom: 1px solid #eeeef1; }
+.wp-photo { width: 60px; height: 60px; flex-shrink: 0; border-radius: 9px; background: #f1f1f4; overflow: hidden; }
+.wp-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wp-muted { color: #616161; }
+.wp-title { margin: 14px 0 0; overflow-wrap: anywhere; }
+.wp-option { position: relative; display: flex; align-items: center; gap: 10px; min-height: 62px; margin-top: 14px; padding: 12px; border: 1px solid #dedee4; border-radius: 10px; cursor: pointer; }
+.wp-option--selected { border-color: #4b22c9; background: #f8f6ff; box-shadow: inset 0 0 0 0.5px #4b22c9; }
+.wp-option input { width: 16px; height: 16px; margin: 0; flex-shrink: 0; accent-color: #4b22c9; }
+.wp-text { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.wp-price { text-align: right; white-space: nowrap; }
+.wp-price s { display: block; font-size: 12px; color: #616161; }
+.wp-badge { position: absolute; top: -10px; right: 12px; padding: 1px 8px; border-radius: 5px; background: #4b22c9; color: #fff; font-size: 11.5px; font-weight: 600; }
+.wp-cart { margin-top: 16px; padding: 11px; border-radius: 9px; background: #1f1f24; color: #fff; font-weight: 600; text-align: center; }
+`;

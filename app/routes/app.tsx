@@ -1,5 +1,6 @@
 import type { HeadersFunction, LoaderFunctionArgs } from "@remix-run/node";
 import { Link, Outlet, useLoaderData, useRouteError, useLocation, useNavigate } from "@remix-run/react";
+import { useEffect } from "react";
 import { boundary } from "@shopify/shopify-app-remix/server";
 import { AppProvider } from "@shopify/shopify-app-remix/react";
 import { NavMenu } from "@shopify/app-bridge-react";
@@ -9,6 +10,7 @@ import { BlockStack, Text, Button } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 import { checkAppAccess } from "../utils/checkAccess.server";
 import { getShopPlanFromDB } from "../utils/planUtils";
+import { blockSignKeys } from "../utils/numberField";
 
 export const links = () => [{ rel: "stylesheet", href: polarisStyles }];
 
@@ -24,6 +26,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   return {
     apiKey: process.env.SHOPIFY_API_KEY || "",
+    shop: session.shop,
     hasPlan,
     isAdvanced: dbPlan.key === "advanced",
   };
@@ -34,6 +37,11 @@ export default function App() {
   const location = useLocation();
   const navigate = useNavigate();
 
+  useEffect(() => {
+    document.addEventListener("keydown", blockSignKeys);
+    return () => document.removeEventListener("keydown", blockSignKeys);
+  }, []);
+
   const isBillingPage = location.pathname.includes("/billing");
   const showPlanModal = !hasPlan && !isBillingPage;
 
@@ -43,7 +51,7 @@ export default function App() {
         <Link to="/app" rel="home">Home</Link>
         <Link to="/app/bundles">Bundles</Link>
         <Link to="/app/analytics">Analytics</Link>
-        <Link to="/app/settings1">Settings</Link>
+        <Link to="/app/settings">Settings</Link>
         <Link to="/app/billing">{isAdvanced ? "Plans" : "Upgrade to Plans"}</Link>
       </NavMenu>
 

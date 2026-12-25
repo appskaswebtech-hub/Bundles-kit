@@ -91,22 +91,28 @@
       html += '<div class="bdlrkit-classic-bundle__description">' + cb.description + '</div>';
     }
 
-    html += '<div class="bdlrkit-classic-bundle__items">';
+    // Two or four products look best in pairs, the rest three in a row.
+    var count = cb.items.length;
+    var columns = count === 1 ? 1 : count === 2 || count === 4 ? 2 : 3;
+
+    html += '<div class="bdlrkit-classic-bundle__items bdlrkit-classic-bundle__items--' + columns + '">';
     cb.items.forEach(function (item, idx) {
-      if (idx > 0) {
-        html += '<div class="bdlrkit-classic-bundle__plus">+</div>';
-      }
       var itemOriginal = item.price * getCurrencyRate() * item.quantity;
       var itemDiscounted = itemOriginal * ratio;
       var itemHasSavings = itemDiscounted < itemOriginal - 0.005;
 
       html += '<div class="bdlrkit-classic-bundle__item">';
+      html += '  <div class="bdlrkit-classic-bundle__item-frame">';
       html += '  <div class="bdlrkit-classic-bundle__item-image">';
       if (item.image) {
         html += '<img src="' + item.image + '" alt="' + item.title + '">';
       }
       html += '  </div>';
-      html += '  <div class="bdlrkit-classic-bundle__item-title">' + item.title + '</div>';
+      if (idx % columns > 0) {
+        html += '<span class="bdlrkit-classic-bundle__plus" aria-hidden="true">+</span>';
+      }
+      html += '  </div>';
+      html += '  <div class="bdlrkit-classic-bundle__item-title">' + (item.quantity > 1 ? item.quantity + ' × ' : '') + item.title + '</div>';
       html += '  <div class="bdlrkit-classic-bundle__item-price">';
       if (itemHasSavings) {
         html += '<span class="bdlrkit-classic-bundle__item-original">' + formatMoney(itemOriginal, currencySymbol) + '</span>';

@@ -1,51 +1,39 @@
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "@remix-run/node";
 import { json } from "@remix-run/node";
 import {
+  Link as RouterLink,
   useLoaderData,
   useNavigate,
   useSubmit,
   useSearchParams,
   useActionData,
 } from "@remix-run/react";
-import { useState, useCallback, useEffect } from "react";
-import { Modal, TextContainer } from "@shopify/polaris";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import {
   Page,
-  Layout,
   Text,
-  Card,
   BlockStack,
-  Box,
-  InlineStack,
   Badge,
-  EmptyState,
   Button,
   TextField,
   Pagination,
   Checkbox,
   Banner,
   Icon,
-  Select,
+  Link,
+  Modal,
   Popover,
   ActionList,
-  InlineGrid,
 } from "@shopify/polaris";
-import {
-  PlusIcon,
-  LockIcon,
-  FilterIcon,
-  MenuHorizontalIcon,
-  ImageIcon,
-  MagicIcon,
-  ClockIcon,
-} from "@shopify/polaris-icons";
+import { PlusIcon, SearchIcon, MenuHorizontalIcon } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 import { BundlePlanBadge } from "../components/BundlePlanBadge";
+import { BUNDLE_TYPES, EditorIcon, EDITOR_ICONS, editorCss } from "../components/BundleEditorUI";
 import { getBundlePlans } from "../utils/bundlePlan.server";
 import db from "../db.server";
 import { activationLimitError } from "../utils/planLimit.server";
 import { bundleSummary, bundleSummaryCount } from "../utils/bundleSummary";
-import { getBundleEditPath, getBundleLogoByType } from "../utils/bundleRoutes";
+import { getBundleEditPath, getNewBundlePath } from "../utils/bundleRoutes";
 import { deleteMixMatchParentProduct } from "../utils/mixMatchParentProduct.server";
 import {
   syncBundleConfigToDiscount,
@@ -78,30 +66,48 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const shop = session.shop;
   const url = new URL(request.url);
   const search = url.searchParams.get("search") || "";
-  const page = parseInt(url.searchParams.get("page") || "1");
+  const statusParam = url.searchParams.get("status");
+  const status =
+    statusParam === "ACTIVE" || statusParam === "PAUSED" ? statusParam : "ALL";
 
-  const where: any = { shop };
-  if (search) {
-    where.name = { contains: search };
-  }
-
-  const [bundles, total] = await Promise.all([
-    db.bundle.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      skip: (page - 1) * PAGE_SIZE,
-      take: PAGE_SIZE,
-      include: {
-        quantityBreaks: true,
-        _count: bundleSummaryCount,
-      },
-    }),
-    db.bundle.count({ where }),
+  const matching = {
+    shop,
+    ...(search.trim() ? { name: { contains: search.trim() } } : {}),
+  };
+  const [all, active] = await Promise.all([
+    db.bundle.count({ where: matching }),
+    db.bundle.count({ where: { ...matching, status: "ACTIVE" } }),
   ]);
+  const counts = { ALL: all, ACTIVE: active, PAUSED: all - active };
+  const hasBundles = all > 0 || (await db.bundle.count({ where: { shop } })) > 0;
+
+  // Stay on a page that exists, e.g. after deleting the last bundle of a page.
+  const total = counts[status];
+  const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const page = Math.min(
+    lastPage,
+    Math.max(1, parseInt(url.searchParams.get("page") || "1") || 1),
+  );
+
+  const bundles = await db.bundle.findMany({
+    where: {
+      ...matching,
+      // Everything that isn't active is shown as paused.
+      ...(status === "ACTIVE" ? { status: "ACTIVE" } : {}),
+      ...(status === "PAUSED" ? { status: { not: "ACTIVE" } } : {}),
+    },
+    orderBy: { createdAt: "desc" },
+    skip: (page - 1) * PAGE_SIZE,
+    take: PAGE_SIZE,
+    include: {
+      quantityBreaks: true,
+      _count: bundleSummaryCount,
+    },
+  });
 
   const bundlePlans = await getBundlePlans(admin, shop, bundles);
 
-  return json({ bundles, total, page, search, bundlePlans });
+  return json({ bundles, total, page, search, status, counts, hasBundles, bundlePlans });
 };
 
 const STANDALONE_STATUS_WARNING =
@@ -324,1887 +330,525 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   });
 };
 
-export default function BundlesList() {
-  // const { bundles, total, page, search } = useLoaderData<typeof loader>();
+type ConfirmAction = "ACTIVE" | "PAUSED" | "delete";
 
-  const data = useLoaderData<typeof loader>();
-  const { bundles, total, page, search, bundlePlans } = data;
+const plural = (count: number) => `${count} bundle${count === 1 ? "" : "s"}`;
+
+const confirmText = (action: ConfirmAction, count: number) =>
+  ({
+    ACTIVE: {
+      title: `Activate ${plural(count)}?`,
+      body: "Activated bundles will start applying discounts immediately on your store.",
+      button: "Activate",
+    },
+    PAUSED: {
+      title: `Pause ${plural(count)}?`,
+      body: "Paused bundles will stop applying discounts until activated again.",
+      button: "Pause",
+    },
+    delete: {
+      title: `Delete ${plural(count)}?`,
+      body: `This can't be undone. The ${count === 1 ? "bundle" : "bundles"} will be permanently deleted.`,
+      button: "Delete",
+    },
+  })[action];
+
+export default function BundlesList() {
+  const { bundles, total, page, search, status, counts, hasBundles, bundlePlans } =
+    useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigate = useNavigate();
   const submit = useSubmit();
   const [searchParams, setSearchParams] = useSearchParams();
   const [searchValue, setSearchValue] = useState(search);
+  const searchTimer = useRef<ReturnType<typeof setTimeout>>();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  // existing states ke neeche add karo
-  const [confirmModal, setConfirmModal] = useState<{
-    open: boolean;
-    action: "ACTIVE" | "PAUSED" | "delete" | null;
-    title: string;
-    body: string;
-    confirmLabel: string;
-  }>({
-    open: false,
-    action: null,
-    title: "",
-    body: "",
-    confirmLabel: "",
-  });
-  const totalPages = Math.ceil(total / PAGE_SIZE);
-  const [statusFilter, setStatusFilter] = useState("ALL");
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{ action: ConfirmAction; ids: string[] }>({
+    action: "delete",
+    ids: [],
+  });
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [successDismissed, setSuccessDismissed] = useState(false);
   const [blockedDismissed, setBlockedDismissed] = useState(false);
+  const totalPages = Math.ceil(total / PAGE_SIZE);
 
-  // A new action response means a fresh delete just happened — show its
-  // banners again even if the previous ones were dismissed.
+  // Show the banners again for every new action response.
   useEffect(() => {
     setSuccessDismissed(false);
     setBlockedDismissed(false);
   }, [actionData]);
 
-  const formatCreatedAt = (value: string) => {
-    const date = new Date(value);
-    return {
-      date: date.toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-      }),
-      time: date.toLocaleTimeString("en-US", {
-        hour: "numeric",
-        minute: "2-digit",
-      }),
-    };
+  // Never keep bundles selected that are no longer on screen.
+  useEffect(() => setSelectedIds([]), [page, search, status]);
+
+  // Follow the URL, unless the merchant is still typing.
+  useEffect(() => {
+    if (!searchTimer.current) setSearchValue(search);
+  }, [search]);
+
+  const stopSearchTimer = () => {
+    clearTimeout(searchTimer.current);
+    searchTimer.current = undefined;
+  };
+  useEffect(() => stopSearchTimer, []);
+
+  const show = (next: { search?: string; status?: string; page?: number }) => {
+    stopSearchTimer();
+    const values = { search: searchValue, status, page: 1, ...next };
+    const params = new URLSearchParams(searchParams);
+    params.delete("index");
+    const set = (key: string, value: string) =>
+      value ? params.set(key, value) : params.delete(key);
+    set("search", values.search);
+    set("status", values.status === "ALL" ? "" : values.status);
+    set("page", values.page > 1 ? String(values.page) : "");
+    setSearchParams(params, { replace: true });
   };
 
-  const visibleBundles = bundles.filter(
-    (b: any) => statusFilter === "ALL" || (b.status === "ACTIVE" ? "ACTIVE" : "PAUSED") === statusFilter,
-  );
-
-  const handleSearch = useCallback(() => {
-    const params = new URLSearchParams();
-    if (searchValue) params.set("search", searchValue);
-    params.set("page", "1");
-    setSearchParams(params);
-  }, [searchValue, setSearchParams]);
-
-  const openConfirm = (action: "ACTIVE" | "PAUSED" | "delete") => {
-    if (!selectedIds.length) return;
-
-    const config = {
-      ACTIVE: {
-        title: "Are you sure you want to activate the selected bundles?",
-        body: "Activated bundles will start applying discounts immediately on your store.",
-        confirmLabel: "Activate bundles",
-      },
-      PAUSED: {
-        title: "Are you sure you want to pause the selected bundles?",
-        body: "Paused bundles will stop applying discounts until activated again.",
-        confirmLabel: "Pause bundles",
-      },
-      delete: {
-        title: `Are you sure you want to delete ${selectedIds.length} bundle(s)?`,
-        body: "This action cannot be undone. All selected bundles will be permanently deleted.",
-        confirmLabel: "Delete bundles",
-      },
-    };
-
-    setConfirmModal({ open: true, action, ...config[action] });
+  const handleSearchChange = (value: string) => {
+    setSearchValue(value);
+    stopSearchTimer();
+    searchTimer.current = setTimeout(() => show({ search: value }), 400);
   };
 
-  const toggleSelect = (id: string) => {
+  const clearSearch = () => {
+    setSearchValue("");
+    show({ search: "" });
+  };
+
+  const askConfirm = (action: ConfirmAction, ids: string[]) => {
+    setConfirm({ action, ids });
+    setConfirmOpen(true);
+  };
+
+  const handleConfirm = () => {
+    const { action, ids } = confirm;
+    const formData = new FormData();
+    formData.set("intent", action === "delete" ? "delete" : "bulkStatus");
+    formData.set("ids", JSON.stringify(ids));
+    if (action !== "delete") formData.set("status", action);
+    submit(formData, { method: "post" });
+    setConfirmOpen(false);
+    setSelectedIds([]);
+  };
+
+  const toggleSelect = (id: string) =>
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     );
-  };
 
-  const toggleAll = () => {
-    if (selectedIds.length === bundles.length) {
-      setSelectedIds([]);
-    } else {
-      setSelectedIds(bundles.map((b: any) => b.id));
-    }
-  };
-  // ------------------------
-  const handleConfirm = () => {
-    const { action } = confirmModal;
+  const allSelected = bundles.length > 0 && selectedIds.length === bundles.length;
+  const toggleAll = () => setSelectedIds(allSelected ? [] : bundles.map((b) => b.id));
 
-    if (action === "delete") {
-      const formData = new FormData();
-      formData.set("intent", "delete");
-      formData.set("ids", JSON.stringify(selectedIds));
-      submit(formData, { method: "post" });
-    } else if (action === "ACTIVE" || action === "PAUSED") {
-      const formData = new FormData();
-      formData.set("intent", "bulkStatus");
-      formData.set("ids", JSON.stringify(selectedIds));
-      formData.set("status", action);
-      submit(formData, { method: "post" });
-    }
-
-    // Modal band karo + selection clear karo
-    setConfirmModal({
-      open: false,
-      action: null,
-      title: "",
-      body: "",
-      confirmLabel: "",
-    });
-    setSelectedIds([]);
-  };
-  // ------------------------
-  const columnTemplate = "32px 2.2fr 1fr 1.2fr 1.2fr 1.2fr 90px";
-  const bundleTypeImage = {
-    "Volume discount": "/bundle-logo/Volume-discount.png",
-    "Quantity breaks": "/bundle-logo/Quantity-break.png",
-    "Classic bundle": "/bundle-logo/Classic-bundle.png",
-    "Standalone product bundle": "/bundle-logo/Standalone-bundle.png",
-  };
+  const createButton = (
+    <Button variant="primary" size="large" icon={PlusIcon} onClick={() => navigate("/app/bundles/new")}>
+      Create bundle
+    </Button>
+  );
+  const modalText = confirmText(confirm.action, confirm.ids.length);
 
   return (
     <Page>
-      <div className="nr-bundles-page">
-        <style>{`
-
-   .nr-bundles-page{
-  max-width:100%;
-  min-height:100dvh;
-}
-
-.nr-bundles-page .Polaris-InlineGrid > *{
-  min-width:0;
-}
-
-.nr-bundles-page .Polaris-InlineGrid .Polaris-BlockStack{
-  min-width:0;
-}
-
-.nr-bundles-page .Polaris-InlineGrid .Polaris-BlockStack .Polaris-Text--root{
-  overflow-wrap:anywhere;
-}
-
-@media (max-width:1100px){
-
-  .nr-bundles-page .Polaris-InlineGrid{
-    grid-template-columns:32px minmax(0,2.2fr) 1fr 1.4fr 1.3fr 96px !important;
-  }
-
-  .nr-bundles-page .Polaris-InlineGrid > :nth-child(4){
-    display:none !important;
-  }
-
-}
-
-@media (max-width:900px){
-
-  .nr-bundles-page .Polaris-Layout__Section > .Polaris-BlockStack > :is(.Polaris-Card,.Polaris-ShadowBevel):first-child{
-    overflow:hidden !important;
-    overflow-x:hidden !important;
-  }
-
-  .nr-bundles-page .Polaris-Layout__Section > .Polaris-BlockStack > .Polaris-Card:first-child > .Polaris-BlockStack > .Polaris-Box:nth-child(n+2),
-  .nr-bundles-page .Polaris-Box:has(> .Polaris-InlineGrid){
-    min-width:0 !important;
-  }
-
-  .nr-bundles-page .Polaris-InlineStack:has(> div[style*="min-width: 140"]) > .Polaris-Button{
-    flex:0 0 auto !important;
-  }
-
-  .nr-bundles-page .Polaris-InlineStack:has(> div[style*="min-width: 140"]) > div[style*="min-width: 140"]{
-    flex:1 1 0 !important;
-    min-width:0 !important;
-  }
-
-  .nr-bundles-page .Polaris-InlineStack:has(> div[style*="min-width: 140"]) > .Polaris-Box{
-    flex:1 1 100% !important;
-    min-width:0 !important;
-  }
-
-}
-
-@media (max-width:760px){
-
-  .nr-bundles-page .Polaris-Box:has(> .Polaris-InlineGrid > .Polaris-Text--subdued){
-    display:none !important;
-  }
-
-  .nr-bundles-page .Polaris-InlineGrid{
-    display:flex !important;
-    flex-wrap:wrap;
-    align-items:center;
-    gap:10px 16px !important;
-  }
-
-  .nr-bundles-page .Polaris-InlineGrid::before{
-    content:"";
-    order:4;
-    flex:0 0 100%;
-    height:0;
-  }
-
-  .nr-bundles-page .Polaris-InlineGrid > :nth-child(1){
-    order:1;
-    flex:0 0 auto;
-    align-self:flex-start;
-  }
-
-  .nr-bundles-page .Polaris-InlineGrid > :nth-child(2){
-    order:2;
-    flex:1 1 0;
-    min-width:0;
-  }
-
-  .nr-bundles-page .Polaris-InlineGrid > :nth-child(7){
-    order:3;
-    flex:0 0 auto;
-  }
-
-  .nr-bundles-page .Polaris-InlineGrid > :nth-child(3){
-    order:5;
-    flex:0 0 auto;
-  }
-
-  .nr-bundles-page .Polaris-InlineGrid > :nth-child(4){
-    display:flex !important;
-    order:6;
-    flex:0 0 auto;
-  }
-
-  .nr-bundles-page .Polaris-InlineGrid > :nth-child(5){
-    order:7;
-    flex:0 0 auto;
-  }
-
-  .nr-bundles-page .Polaris-InlineGrid > :nth-child(6){
-    order:8;
-    flex:0 0 auto;
-  }
-
-  .nr-bundles-page .Polaris-InlineGrid img{
-    width:44px !important;
-    height:44px !important;
-  }
-
-  .nr-bundles-page .Polaris-InlineStack:has(> .Polaris-Box[style*="bg-surface)"]){
-    flex-wrap:wrap !important;
-    gap:8px !important;
-  }
-
-  .nr-bundles-page .Polaris-InlineStack:has(> .Polaris-Box[style*="bg-surface)"]) > .Polaris-Box{
-    flex:1 1 auto;
-    border-radius:10px !important;
-  }
-
-  .nr-bundles-page .Polaris-InlineStack:has(> a.Polaris-Button[href]){
-    flex-wrap:wrap !important;
-    gap:14px !important;
-  }
-
-  .nr-bundles-page .Polaris-InlineStack:has(> a.Polaris-Button[href]) > .Polaris-InlineStack{
-    flex:1 1 100%;
-    min-width:0;
-    flex-wrap:nowrap !important;
-  }
-
-  .nr-bundles-page .Polaris-InlineStack:has(> a.Polaris-Button[href]) > a.Polaris-Button{
-    width:100%;
-  }
-
-}
-
-@media (max-width:600px){
-
-  .nr-bundles-page > .Polaris-BlockStack > .Polaris-InlineStack:first-child > .Polaris-InlineStack{
-    flex-wrap:nowrap !important;
-    min-width:0;
-  }
-
-  .nr-bundles-page > .Polaris-BlockStack > .Polaris-InlineStack:first-child > .Polaris-InlineStack > .Polaris-BlockStack{
-    min-width:0;
-    flex:1 1 0;
-  }
-
-  .nr-bundles-page .Polaris-Box[style*="space-1200"]{
-    padding:24px 12px !important;
-  }
-
-  .nr-bundles-page .Polaris-Pagination{
-    width:100%;
-    justify-content:center;
-  }
-
-}
-
-@media (max-width:420px){
-
-  .nr-bundles-page .Polaris-InlineGrid{
-    gap:8px 12px !important;
-  }
-
-  .nr-bundles-page .Polaris-InlineGrid img{
-    width:40px !important;
-    height:40px !important;
-  }
-
-}
-
-
-.nr-bundles-page{
-  --nr-purple:#6332f3;
-  --nr-purple-light:#8255f6;
-  --nr-ink:#111020;
-  --nr-muted:#666589;
-  --nr-border:#e4e1fa;
-  width:100%;
-  min-height:100vh;
-  padding:24px 0 50px;
-  position:relative;
-  isolation:isolate;
-}
-
-.Polaris-Page{
-  max-width:1200px !important;
-}
-
-body{
-  background:
-    radial-gradient(circle at -5% 0%,rgba(126,92,255,.14),transparent 25%),
-    radial-gradient(circle at 100% 0%,rgba(126,92,255,.12),transparent 23%),
-    #fafbff !important;
-        background-repeat: no-repeat !important;
-}
-
-.nr-bundles-page::before,
-.nr-bundles-page::after{
-  content:"";
-  position:fixed;
-  border-radius:50%;
-  z-index:-1;
-  pointer-events:none;
-  background:radial-gradient(
-    circle,
-    rgba(118,78,246,.16),
-    rgba(118,78,246,.05) 48%,
-    transparent 70%
-  );
-}
-span.Polaris-Icon.Polaris-Icon--toneMagic {
-    width: 30px !IMPORTANT;
-    height: 30px !important;
-}
-.nr-bundles-page::before{
-  width:420px;
-  height:420px;
-  left:-230px;
-  top:-190px;
-}
-
-.nr-bundles-page::after{
-  width:390px;
-  height:390px;
-  right:-190px;
-  top:-120px;
-}
-
-/* ================================
-   HEADER
-================================ */
-
-.nr-bundles-page h1{
-  font-size:32px !important;
-  line-height:1.1 !important;
-  font-weight:750 !important;
-  letter-spacing:-.04em;
-  color:var(--nr-ink);
-}
-
-.nr-bundles-page .Polaris-Text--subdued{
-  color:var(--nr-muted);
-}
-
-.nr-bundles-page >
-.Polaris-BlockStack >
-.Polaris-InlineStack:first-child{
-  padding:8px 0 18px;
-}
-
-.nr-bundles-page >
-.Polaris-BlockStack >
-.Polaris-InlineStack:first-child >
-.Polaris-InlineStack >
-.Polaris-Box{
-  width:72px;
-  height:72px;
-  padding:0 !important;
-
-  display:flex;
-  align-items:center;
-  justify-content:center;
-
-  border-radius:18px !important;
-
-  background:
-    linear-gradient(
-      145deg,
-      #ffffff,
-      #eee9ff
-    ) !important;
-
-  border:1px solid #e1dafd;
-
-  box-shadow:
-    0 10px 28px rgba(86,55,190,.12),
-    inset 0 0 0 1px rgba(105,63,244,.04);
-}
-
-.nr-bundles-page >
-.Polaris-BlockStack >
-.Polaris-InlineStack:first-child >
-.Polaris-InlineStack >
-.Polaris-Box svg{
-  width:30px;
-  height:30px;
-}
-
-/* ================================
-   CREATE BUTTON
-================================ */
-
-.nr-bundles-page .Polaris-Button--variantPrimary{
-  min-height:52px;
-
-  padding:0 28px;
-
-  border:none;
-  border-radius:13px;
-
-  background:
-    linear-gradient(
-      135deg,
-      #7348ef 0%,
-      #6330f2 48%,
-      #4f18ee 100%
-    );
-
-  box-shadow:
-    0 10px 24px rgba(91,42,235,.28),
-    inset 0 1px rgba(255,255,255,.25);
-
-  font-size:15px;
-  font-weight:700;
-
-  transition:
-    transform .2s ease,
-    box-shadow .2s ease;
-}
-
-.nr-bundles-page .Polaris-Button--variantPrimary:hover{
-  transform:translateY(-2px);
-
-  box-shadow:
-    0 14px 30px rgba(91,42,235,.34);
-}
-
-/* ================================
-   CARDS
-================================ */
-
-.nr-bundles-page .Polaris-Card{
-  border:1px solid var(--nr-border);
-
-  border-radius:17px;
-
-  background:
-    rgba(255,255,255,.95);
-
-  box-shadow:
-    0 10px 35px rgba(72,55,135,.055);
-}
-
-/* ================================
-   MAIN TABLE
-================================ */
-
-.nr-bundles-page
-.Polaris-Layout__Section >
-.Polaris-BlockStack >
-.Polaris-Card:first-child{
-  overflow:hidden;
-}
-
-/* FILTER AREA */
-
-.nr-bundles-page
-.Polaris-Layout__Section >
-.Polaris-BlockStack >
-.Polaris-Card:first-child >
-.Polaris-BlockStack >
-.Polaris-Box:first-child{
-
-  padding:24px !important;
-
-  background:
-    linear-gradient(
-      180deg,
-      #ffffff,
-      #fdfcff
-    );
-}
-
-/* ================================
-   SEARCH
-================================ */
-
-.nr-bundles-page .Polaris-TextField__Backdrop,
-.nr-bundles-page .Polaris-Select__Backdrop{
-
-  border:
-    1px solid #ddd8f7 !important;
-
-  border-radius:
-    12px !important;
-
-  box-shadow:
-    0 5px 15px rgba(83,59,150,.055) !important;
-}
-
-.nr-bundles-page .Polaris-TextField__Input,
-.nr-bundles-page .Polaris-Select__Content{
-  min-height:46px;
-}
-
-.nr-bundles-page
-.Polaris-TextField:focus-within
-.Polaris-TextField__Backdrop{
-
-  border-color:
-    #8159f4 !important;
-
-  box-shadow:
-    0 0 0 3px rgba(101,54,244,.09) !important;
-}
-
-/* reference design has no separate search button */
-
-.nr-bundles-page
-.Polaris-TextField__ConnectedRight{
-  display:none;
-}
-
-/* ================================
-   FILTER BUTTON
-================================ */
-
-.nr-bundles-page
-.Polaris-Layout__Section >
-.Polaris-BlockStack >
-.Polaris-Card:first-child >
-.Polaris-BlockStack >
-.Polaris-Box:first-child
-.Polaris-Button{
-
-  min-height:46px;
-
-  border-radius:12px;
-
-  border-color:#ddd8f7;
-
-  background:#ffffff;
-
-  font-weight:650;
-}
-
-/* ================================
-   TABLE HEADER
-================================ */
-
-.nr-bundles-page
-.Polaris-Layout__Section >
-.Polaris-BlockStack >
-.Polaris-Card:first-child >
-.Polaris-BlockStack >
-.Polaris-Box:nth-child(2){
-
-  background:
-    linear-gradient(
-      90deg,
-      #f7f5ff,
-      #f4f2ff
-    ) !important;
-
-  border-top:
-    1px solid #eeeaff;
-}
-
-.nr-bundles-page
-.Polaris-Layout__Section >
-.Polaris-BlockStack >
-.Polaris-Card:first-child >
-.Polaris-BlockStack >
-.Polaris-Box:nth-child(2)
-.Polaris-Text--root{
-
-  color:#66628d !important;
-
-  font-size:12px !important;
-
-  letter-spacing:.035em;
-
-  font-weight:700 !important;
-}
-
-/* ================================
-   TABLE ROW
-================================ */
-
-.nr-bundles-page
-.Polaris-Layout__Section >
-.Polaris-BlockStack >
-.Polaris-Card:first-child >
-.Polaris-BlockStack >
-.Polaris-Box:nth-child(n+3){
-
-  background:#ffffff;
-
-  padding-top:18px !important;
-  padding-bottom:18px !important;
-
-  transition:
-    background .18s ease,
-    box-shadow .18s ease;
-}
-
-.nr-bundles-page
-.Polaris-Layout__Section >
-.Polaris-BlockStack >
-.Polaris-Card:first-child >
-.Polaris-BlockStack >
-.Polaris-Box:nth-child(n+3):hover{
-
-  background:#fcfbff;
-
-  box-shadow:
-    inset 3px 0 #7141f1;
-}
-
-/* ================================
-   PRODUCT IMAGE
-================================ */
-
-.nr-bundles-page img{
-
-  border-radius:
-    13px !important;
-
-  background:
-    linear-gradient(
-      145deg,
-      #effcf5,
-      #e4f8ed
-    ) !important;
-
-  border:
-    0 !important;
-
-  padding:
-    4px !important;
-}
-
-/* ================================
-   BADGES
-================================ */
-
-.nr-bundles-page .Polaris-Badge{
-
-  border-radius:
-    999px;
-
-  padding:
-    3px 9px;
-
-  font-weight:
-    650;
-}
-
-/* ================================
-   EDIT / PLAIN BUTTON
-================================ */
-
-.nr-bundles-page
-.Polaris-Button--variantPlain{
-
-  color:
-    #5427e9;
-
-  font-weight:
-    650;
-
-  border-radius:
-    9px;
-}
-
-.nr-bundles-page
-.Polaris-Button--variantPlain:hover{
-
-  background:
-    #f3efff;
-}
-
-/* ================================
-   CHECKBOX
-================================ */
-
-.nr-bundles-page
-.Polaris-Checkbox__Backdrop{
-
-  border-radius:
-    6px;
-
-  border-color:
-    #cfc9ee;
-}
-
-/* ================================
-   FOOTER INFO CARD
-================================ */
-
-.nr-bundles-page
-.Polaris-Layout__Section >
-.Polaris-BlockStack >
-.Polaris-Card:last-child{
-
-  position:
-    relative;
-
-  overflow:
-    hidden;
-
-  background:
-    linear-gradient(
-      110deg,
-      rgba(255,255,255,.98),
-      rgba(249,247,255,.98)
-    );
-
-  border-color:
-    #ded8fa;
-}
-
-.nr-bundles-page
-.Polaris-Layout__Section >
-.Polaris-BlockStack >
-.Polaris-Card:last-child::before{
-
-  content:"";
-
-  position:absolute;
-
-  width:180px;
-  height:180px;
-
-  left:-70px;
-  top:-80px;
-
-  border-radius:50%;
-
-  background:
-    radial-gradient(
-      circle,
-      rgba(119,74,247,.13),
-      transparent 68%
-    );
-
-  pointer-events:none;
-}
-
-.nr-bundles-page
-.Polaris-Layout__Section >
-.Polaris-BlockStack >
-.Polaris-Card:last-child
-.Polaris-Button{
-
-  min-height:
-    44px;
-
-  padding-inline:
-    20px;
-
-  border-radius:
-    11px;
-
-  border-color:
-    #d9d2fa;
-
-  color:
-    #5124df;
-
-  background:
-    #ffffff;
-
-  font-weight:
-    700;
-}
-
-/* ================================
-   PAGINATION
-================================ */
-
-.nr-bundles-page
-.Polaris-Pagination{
-
-  border-radius:
-    12px;
-
-  background:
-    #faf9ff;
-
-  padding:
-    3px;
-}
-
-/* ================================
-   MODAL
-================================ */
-
-.nr-bundles-page
-.Polaris-Modal-Dialog__Modal{
-
-  border-radius:
-    18px;
-}
-
-/* ================================
-   DESKTOP
-================================ */
-
-@media (min-width:901px){
-
-  .nr-bundles-page
-  div[style*="min-width: 320"]{
-
-    min-width:
-      430px !important;
-  }
-
-}
-
-/* ================================
-   TABLET
-================================ */
-
-@media (max-width:900px){
-
-  .Polaris-Page{
-
-    padding-inline:
-      18px !important;
-  }
-
-  .nr-bundles-page{
-
-    padding-top:
-      12px;
-  }
-
-  /* header */
-
-  .nr-bundles-page >
-  .Polaris-BlockStack >
-  .Polaris-InlineStack:first-child{
-
-    flex-direction:
-      column;
-
-    align-items:
-      stretch !important;
-
-    gap:
-      16px;
-  }
-
-  .nr-bundles-page >
-  .Polaris-BlockStack >
-  .Polaris-InlineStack:first-child >
-  .Polaris-Button{
-
-    width:
-      100%;
-  }
-
-  /* filters */
-
-  .nr-bundles-page
-  .Polaris-Layout__Section >
-  .Polaris-BlockStack >
-  .Polaris-Card:first-child >
-  .Polaris-BlockStack >
-  .Polaris-Box:first-child >
-  .Polaris-InlineStack{
-
-    flex-wrap:
-      wrap !important;
-  }
-
-  .nr-bundles-page
-  .Polaris-Layout__Section >
-  .Polaris-BlockStack >
-  .Polaris-Card:first-child >
-  .Polaris-BlockStack >
-  .Polaris-Box:first-child >
-  .Polaris-InlineStack > *{
-
-    flex:
-      1 1 100%;
-  }
-
-  .nr-bundles-page
-  div[style*="min-width: 320"],
-
-  .nr-bundles-page
-  div[style*="min-width: 140"]{
-
-    width:
-      100%;
-
-    min-width:
-      0 !important;
-  }
-
-  /* TABLE SCROLL */
-
-  .nr-bundles-page
-  .Polaris-Layout__Section >
-  .Polaris-BlockStack >
-  .Polaris-Card:first-child{
-
-    overflow-x:
-      auto;
-
-    -webkit-overflow-scrolling:
-      touch;
-  }
-
-  .nr-bundles-page
-  .Polaris-Layout__Section >
-  .Polaris-BlockStack >
-  .Polaris-Card:first-child >
-  .Polaris-BlockStack >
-  .Polaris-Box:nth-child(n+2){
-
-    min-width:
-      960px;
-  }
-
-}
-
-/* ================================
-   MOBILE
-================================ */
-
-@media (max-width:600px){
-
-  .Polaris-Page{
-    padding-inline:
-      12px !important;
-  }
-
-  .nr-bundles-page{
-
-    padding-bottom:
-      30px;
-  }
-
-  .nr-bundles-page h1{
-
-    font-size:
-      27px !important;
-  }
-
-  /* header icon */
-
-  .nr-bundles-page >
-  .Polaris-BlockStack >
-  .Polaris-InlineStack:first-child >
-  .Polaris-InlineStack >
-  .Polaris-Box{
-
-    width:
-      58px;
-
-    height:
-      58px;
-  }
-
-  .nr-bundles-page
-  .Polaris-Card{
-
-    border-radius:
-      14px;
-  }
-
-  /* FOOTER CARD */
-
-  .nr-bundles-page
-  .Polaris-Layout__Section >
-  .Polaris-BlockStack >
-  .Polaris-Card:last-child >
-  .Polaris-InlineStack{
-
-    flex-wrap:
-      wrap !important;
-
-    gap:
-      14px;
-  }
-
-  .nr-bundles-page
-  .Polaris-Layout__Section >
-  .Polaris-BlockStack >
-  .Polaris-Card:last-child
-  .Polaris-Button{
-
-    width:
-      100%;
-  }
-
-}
-
-/* ================================
-   SMALL MOBILE
-================================ */
-
-@media (max-width:420px){
-
-  .nr-bundles-page h1{
-
-    font-size:
-      25px !important;
-  }
-
-  .nr-bundles-page
-  .Polaris-Layout__Section >
-  .Polaris-BlockStack >
-  .Polaris-Card:first-child >
-  .Polaris-BlockStack >
-  .Polaris-Box:first-child{
-
-    padding:
-      16px !important;
-  }
-
-}
-
-/* accessibility */
-
-@media (prefers-reduced-motion:reduce){
-
-  .nr-bundles-page *,
-  .nr-bundles-page *::before,
-  .nr-bundles-page *::after{
-
-    transition:
-      none !important;
-  }
-
-}
-`}</style>
-
-        <BlockStack gap="400">
-          {/* Header */}
-
-          <InlineStack align="space-between" blockAlign="start">
-            <InlineStack gap="300" blockAlign="start">
-              <Box
-                background="bg-fill-magic-secondary"
-
-                borderRadius="200"
-
-                padding="200"
-              >
-                <Icon source={LockIcon} tone="magic" />
-              </Box>
-
-              <BlockStack gap="100">
-                <Text as="h1" variant="headingLg">
-                  Bundles
-                </Text>
-
-                <Text as="p" tone="subdued">
-                  Create and edit bundles to boost your sales and increase
-                  average order value.
-                </Text>
-              </BlockStack>
-            </InlineStack>
-
-            <Button
-              variant="primary"
-
-              icon={PlusIcon}
-
-              onClick={() => navigate("/app/bundles/new")}
+      <style dangerouslySetInnerHTML={{ __html: editorCss + listCss }} />
+      <div className="bl">
+        <div className="bl-top">
+          <h1>Bundles</h1>
+          {hasBundles && createButton}
+        </div>
+
+        {actionData?.warning && !blockedDismissed && (
+          <Banner tone="warning" onDismiss={() => setBlockedDismissed(true)}>
+            <p>{actionData.warning}</p>
+          </Banner>
+        )}
+
+        {actionData?.blockedBundles &&
+          actionData.blockedBundles.length > 0 &&
+          !blockedDismissed && (
+            <Banner
+              title={`${plural(actionData.blockedBundles.length)} could not be deleted`}
+              tone="warning"
+              onDismiss={() => setBlockedDismissed(true)}
             >
-              Create bundle
-            </Button>
-          </InlineStack>
-
-          {actionData?.warning && !blockedDismissed && (
-            <Banner tone="warning" onDismiss={() => setBlockedDismissed(true)}>
-              <p>{actionData.warning}</p>
+              <BlockStack gap="200">
+                {actionData.blockedBundles.map((b) => (
+                  <Text as="p" key={b.id}>
+                    <strong>{b.name}</strong> is linked to order
+                    {b.orders.length !== 1 ? "s" : ""}:{" "}
+                    {b.orders.map((o) => o.orderNumber || o.shopifyOrderId).join(", ")}.
+                    Pause this bundle instead of deleting it.
+                  </Text>
+                ))}
+              </BlockStack>
             </Banner>
           )}
 
-          {/* Blocked bundles warning */}
-
-          {actionData?.blockedBundles &&
-            actionData.blockedBundles.length > 0 &&
-            !blockedDismissed && (
-              <Banner
-                title={`${actionData.blockedBundles.length} bundle(s) could not be deleted`}
-
-                tone="warning"
-
-                onDismiss={() => setBlockedDismissed(true)}
-              >
-                <BlockStack gap="200">
-                  {actionData.blockedBundles.map((b: any) => (
-                    <Text as="p" key={b.id}>
-                      <strong>{b.name}</strong> is linked to order
-                      {b.orders.length !== 1 ? "s" : ""}:{" "}
-                      {b.orders
-
-                        .map((o: any) => o.orderNumber || o.shopifyOrderId)
-
-                        .join(", ")}
-                      . Pause this bundle instead of deleting it.
-                    </Text>
-                  ))}
-                </BlockStack>
-              </Banner>
-            )}
-
-          {actionData?.success &&
-            actionData?.deletedCount > 0 &&
-            !successDismissed && (
-              <Banner
-                title={`${actionData.deletedCount} bundle(s) deleted successfully`}
-
-                tone="success"
-
-                onDismiss={() => setSuccessDismissed(true)}
-              />
-            )}
-
-          <Layout>
-            <Layout.Section>
-              <BlockStack gap="400">
-                <Card padding="0">
-                  <BlockStack gap="0">
-                    {/* Search + Filters */}
-
-                    <Box padding="400">
-                      <InlineStack gap="200" blockAlign="center" wrap={false}>
-                        <Box minWidth="0">
-                          <div style={{ minWidth: 320 }}>
-                            <TextField
-                              label=""
-
-                              labelHidden
-
-                              placeholder="Search by bundle name..."
-
-                              value={searchValue}
-
-                              onChange={setSearchValue}
-
-                              onClearButtonClick={() => {
-                                setSearchValue("");
-
-                                setSearchParams(new URLSearchParams());
-                              }}
-
-                              clearButton
-
-                              autoComplete="off"
-
-                              prefix={
-                                <Icon source={FilterIcon} tone="subdued" />
-                              }
-
-                              connectedRight={
-                                <Button onClick={handleSearch}>Search</Button>
-                              }
-                            />
-                          </div>
-                        </Box>
-
-                        <Button icon={FilterIcon}>Filter</Button>
-
-                        <div style={{ minWidth: 140 }}>
-                          <Select
-                            label=""
-
-                            labelHidden
-
-                            options={[
-                              { label: "All status", value: "ALL" },
-
-                              { label: "Active", value: "ACTIVE" },
-
-                              { label: "Paused", value: "PAUSED" },
-                            ]}
-
-                            value={statusFilter}
-
-                            onChange={setStatusFilter}
-                          />
-                        </div>
-                      </InlineStack>
-                    </Box>
-
-                    {bundles.length === 0 ? (
-                      <Box padding="1200">
-                        <EmptyState
-                          heading="No bundles found"
-
-                          image=""
-
-                          action={{
-                            content: "Create bundle",
-
-                            onAction: () => navigate("/app/bundles/new"),
-                          }}
-                        >
-                          <p>
-                            Create your first bundle to start offering
-                            discounts.
-                          </p>
-                        </EmptyState>
-                      </Box>
-                    ) : (
-                      <>
-                        {/* Bulk action bar */}
-
-                        {selectedIds.length > 0 && (
-                          <Box
-                            padding="300"
-
-                            paddingInlineStart="400"
-
-                            paddingInlineEnd="400"
-
-                            background="bg-surface-secondary"
-                          >
-                            <InlineStack gap="0">
-                              <Box
-                                padding="300"
-
-                                borderWidth="025"
-
-                                borderColor="border"
-
-                                background="bg-surface"
-
-                                borderStartStartRadius="200"
-
-                                borderEndStartRadius="200"
-                              >
-                                <InlineStack gap="200" blockAlign="center">
-                                  <Checkbox
-                                    label=""
-
-                                    labelHidden
-
-                                    checked
-
-                                    onChange={() => {}}
-                                  />
-
-                                  <Text as="span" variant="bodyMd">
-                                    {selectedIds.length} selected
-                                  </Text>
-                                </InlineStack>
-                              </Box>
-
-                              <Box
-                                padding="300"
-
-                                borderWidth="025"
-
-                                borderColor="border"
-
-                                background="bg-surface"
-                              >
-                                <Button
-                                  variant="plain"
-
-                                  onClick={() => openConfirm("ACTIVE")}
-                                >
-                                  Activate
-                                </Button>
-                              </Box>
-
-                              <Box
-                                padding="300"
-
-                                borderWidth="025"
-
-                                borderColor="border"
-
-                                background="bg-surface"
-                              >
-                                <Button
-                                  variant="plain"
-
-                                  onClick={() => openConfirm("PAUSED")}
-                                >
-                                  Pause
-                                </Button>
-                              </Box>
-
-                              <Box
-                                padding="300"
-
-                                borderWidth="025"
-
-                                borderColor="border"
-
-                                background="bg-surface"
-
-                                borderStartEndRadius="200"
-
-                                borderEndEndRadius="200"
-                              >
-                                <Button
-                                  variant="plain"
-
-                                  tone="critical"
-
-                                  onClick={() => openConfirm("delete")}
-                                >
-                                  Delete
-                                </Button>
-                              </Box>
-                            </InlineStack>
-                          </Box>
-                        )}
-
-                        {/* Table header row */}
-
-                        <Box
-                          padding="300"
-
-                          paddingInlineStart="400"
-
-                          paddingInlineEnd="400"
-
-                          background="bg-surface-secondary"
-                        >
-                          <InlineGrid
-                            columns={columnTemplate}
-
-                            gap="200"
-
-                            alignItems="center"
-                          >
-                            <Checkbox
-                              label=""
-
-                              labelHidden
-
-                              checked={
-                                selectedIds.length === bundles.length &&
-                                bundles.length > 0
-                              }
-
-                              onChange={toggleAll}
-                            />
-
-                            <Text
-                              as="span"
-
-                              variant="bodySm"
-
-                              fontWeight="semibold"
-
-                              tone="subdued"
-                            >
-                              BUNDLE NAME
-                            </Text>
-
-                            <Text
-                              as="span"
-
-                              variant="bodySm"
-
-                              fontWeight="semibold"
-
-                              tone="subdued"
-                            >
-                              STATUS
-                            </Text>
-
-                            <Text
-                              as="span"
-
-                              variant="bodySm"
-
-                              fontWeight="semibold"
-
-                              tone="subdued"
-                            >
-                              APPLIES TO
-                            </Text>
-
-                            <Text
-                              as="span"
-
-                              variant="bodySm"
-
-                              fontWeight="semibold"
-
-                              tone="subdued"
-                            >
-                              TYPE
-                            </Text>
-
-                            <Text
-                              as="span"
-
-                              variant="bodySm"
-
-                              fontWeight="semibold"
-
-                              tone="subdued"
-                            >
-                              CREATED
-                            </Text>
-
-                            <Text
-                              as="span"
-
-                              variant="bodySm"
-
-                              fontWeight="semibold"
-
-                              tone="subdued"
-
-                              alignment="end"
-                            >
-                              ACTIONS
-                            </Text>
-                          </InlineGrid>
-                        </Box>
-
-                        {/* Bundle Rows */}
-
-                        {visibleBundles.map((bundle: any) => {
-                          const isStandalone =
-                            bundle.bundleType === "STANDALONE_BUNDLE";
-
-                          const isClassic =
-                            bundle.bundleType === "CLASSIC_BUNDLE";
-
-                          const isMixMatch =
-                            bundle.bundleType === "MIX_MATCH" ||
-                            bundle.bundleType === "TIERED_MIX_MATCH";
-
-                          const isVolume =
-                            !isStandalone &&
-                            !isClassic &&
-                            !isMixMatch &&
-                            bundle.bundleType !== "QUANTITY_BREAKS";
-
-                          const created = formatCreatedAt(bundle.createdAt);
-
-                          const editPath = getBundleEditPath(bundle);
-
-                          return (
-                            <Box
-                              key={bundle.id}
-
-                              padding="300"
-
-                              paddingInlineStart="400"
-
-                              paddingInlineEnd="400"
-
-                              borderBlockStartWidth="025"
-
-                              borderColor="border"
-                            >
-                              <InlineGrid
-                                columns={columnTemplate}
-
-                                gap="200"
-
-                                alignItems="center"
-                              >
-                                <Checkbox
-                                  label=""
-
-                                  labelHidden
-
-                                  checked={selectedIds.includes(bundle.id)}
-
-                                  onChange={() => toggleSelect(bundle.id)}
-                                />
-
-                                <InlineStack
-                                  gap="200"
-
-                                  blockAlign="center"
-
-                                  wrap={false}
-                                >
-                                  <Box>
-                                    <img
-                                      src={
-                                        getBundleLogoByType(bundle.bundleType) ||
-                                        bundleTypeImage[
-                                          bundle.name as keyof typeof bundleTypeImage
-                                        ] ||
-                                        "/bundle-logo/Standalone-bundle.png"
-                                      }
-
-                                      data-id=""
-
-                                      alt={bundle.name}
-
-                                      style={{
-                                        width: "50px",
-
-                                        height: "50px",
-
-                                        objectFit: "contain",
-                                      }}
-                                    />
-                                  </Box>
-
-                                  <BlockStack gap="0">
-                                    <Text
-                                      as="span"
-
-                                      variant="bodyMd"
-
-                                      fontWeight="semibold"
-                                    >
-                                      {bundle.name}
-                                    </Text>
-
-                                    <Text
-                                      as="span"
-
-                                      variant="bodySm"
-
-                                      tone="subdued"
-                                    >
-                                      {bundleSummary(bundle)}
-                                    </Text>
-                                  </BlockStack>
-
-                                  <BundlePlanBadge plan={bundlePlans[bundle.id]} />
-                                </InlineStack>
-
-                                <InlineStack gap="150" blockAlign="center">
-                                  <Box
-                                    background={
-                                      bundle.status === "ACTIVE"
-                                        ? "bg-fill-success"
-                                        : "bg-fill-warning"
-                                    }
-
-                                    borderRadius="full"
-
-                                    minWidth="8px"
-
-                                    maxWidth="8px"
-
-                                    minHeight="8px"
-                                  />
-
-                                  <Text as="span" variant="bodySm">
-                                    {bundle.status === "ACTIVE"
-                                      ? "Active"
-                                      : "Paused"}
-                                  </Text>
-                                </InlineStack>
-
-                                <InlineStack gap="150" blockAlign="center">
-                                  {/* <Icon source={ImageIcon} tone="subdued" /> */}
-
-                                  <Text
-                                    as="span"
-                                    variant="bodySm"
-                                    tone="subdued"
-                                  >
-                                    {isStandalone
-                                      ? "Bundle page"
-                                      : bundle.productSelectionType ===
-                                          "ALL_PRODUCTS"
-                                        ? "All products"
-                                        : "Specific products"}
-                                  </Text>
-                                </InlineStack>
-
-                                <Box>
-                                  <Badge
-                                    tone={
-                                      isStandalone
-                                        ? "success"
-                                        : isMixMatch
-                                          ? "attention"
-                                        : isVolume
-                                          ? "magic"
-                                          : isClassic
-                                            ? "info"
-                                            : "success"
-                                    }
-                                  >
-                                    {isStandalone
-                                      ? "Standalone bundle"
-                                      : bundle.bundleType === "TIERED_MIX_MATCH"
-                                        ? "Tiered mix & match"
-                                      : isMixMatch
-                                        ? "Mix & match"
-                                      : isVolume
-                                        ? "Volume discount"
-                                        : isClassic
-                                          ? "Classic bundle"
-                                          : "Quantity break"}
-                                  </Badge>
-                                </Box>
-
-                                <InlineStack gap="150" blockAlign="center">
-                                  {/* <Icon source={ClockIcon} tone="subdued" /> */}
-
-                                  <BlockStack gap="0">
-                                    <Text as="span" variant="bodySm">
-                                      {created.date}
-                                    </Text>
-
-                                    <Text
-                                      as="span"
-
-                                      variant="bodySm"
-
-                                      tone="subdued"
-                                    >
-                                      {created.time}
-                                    </Text>
-                                  </BlockStack>
-                                </InlineStack>
-
-                                <InlineStack
-                                  gap="100"
-
-                                  blockAlign="center"
-
-                                  align="end"
-
-                                  wrap={false}
-                                >
-                                  {/* <Button
-                                    variant="plain"
-
-                                    onClick={() => navigate(editPath)}
-                                  >
-                                    Edit
-                                  </Button> */}
-
-                                  <Popover
-                                    active={openMenuId === bundle.id}
-
-                                    onClose={() => setOpenMenuId(null)}
-
-                                    activator={
-                                      <Button
-                                        variant="plain"
-
-                                        icon={MenuHorizontalIcon}
-
-                                        accessibilityLabel="More actions"
-
-                                        onClick={() =>
-                                          setOpenMenuId(
-                                            openMenuId === bundle.id
-                                              ? null
-                                              : bundle.id,
-                                          )
-                                        }
-                                      />
-                                    }
-                                  >
-                                    <ActionList
-                                      items={[
-                                        {
-                                          content: "Edit",
-
-                                          onAction: () => {
-                                            setOpenMenuId(null);
-
-                                            navigate(editPath);
-                                          },
-                                        },
-
-                                        {
-                                          content: "Delete",
-
-                                          destructive: true,
-
-                                          onAction: () => {
-                                            setOpenMenuId(null);
-
-                                            setSelectedIds([bundle.id]);
-
-                                            openConfirm("delete");
-                                          },
-                                        },
-                                      ]}
-                                    />
-                                  </Popover>
-                                </InlineStack>
-                              </InlineGrid>
-                            </Box>
-                          );
-                        })}
-
-                        {/* Pagination */}
-
-                        {totalPages > 1 && (
-                          <Box padding="400">
-                            <InlineStack align="center">
-                              <Pagination
-                                hasPrevious={page > 1}
-
-                                hasNext={page < totalPages}
-
-                                onPrevious={() => {
-                                  const params = new URLSearchParams(
-                                    searchParams,
-                                  );
-
-                                  params.set("page", String(page - 1));
-
-                                  setSearchParams(params);
-                                }}
-
-                                onNext={() => {
-                                  const params = new URLSearchParams(
-                                    searchParams,
-                                  );
-
-                                  params.set("page", String(page + 1));
-
-                                  setSearchParams(params);
-                                }}
-                              />
-                            </InlineStack>
-                          </Box>
-                        )}
-                      </>
-                    )}
-                  </BlockStack>
-                </Card>
-
-                {/* Footer info banner */}
-
-                <Card>
-                  <InlineStack
-                    align="space-between"
-
-                    blockAlign="center"
-
-                    wrap={false}
+        {actionData?.success && actionData.deletedCount > 0 && !successDismissed && (
+          <Banner
+            title={`${plural(actionData.deletedCount)} deleted`}
+            tone="success"
+            onDismiss={() => setSuccessDismissed(true)}
+          />
+        )}
+
+        {!hasBundles ? (
+          <FirstBundle createButton={createButton} />
+        ) : (
+          <div className="be-card bl-list">
+            <div className="bl-bar">
+              <div className="bl-tabs" role="group" aria-label="Filter by status">
+                {(["ALL", "ACTIVE", "PAUSED"] as const).map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className="bl-tab"
+                    aria-pressed={status === value}
+                    onClick={() => show({ status: value })}
                   >
-                    <InlineStack gap="300" blockAlign="center">
-                      <Box
-                        background="bg-fill-magic-secondary"
+                    {{ ALL: "All", ACTIVE: "Active", PAUSED: "Paused" }[value]} {counts[value]}
+                  </button>
+                ))}
+              </div>
+              <form
+                className="bl-search"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  show({});
+                }}
+              >
+                <TextField
+                  label="Search by bundle name"
+                  labelHidden
+                  placeholder="Search by bundle name"
+                  value={searchValue}
+                  onChange={handleSearchChange}
+                  clearButton
+                  onClearButtonClick={clearSearch}
+                  autoComplete="off"
+                  prefix={<Icon source={SearchIcon} tone="subdued" />}
+                />
+              </form>
+            </div>
 
-                        borderRadius="200"
+            {bundles.length === 0 ? (
+              <div className="bl-none">
+                <Text as="h2" variant="headingMd">
+                  {`No ${status === "ALL" ? "" : `${status.toLowerCase()} `}bundles`}
+                  {search && ` found for "${search}"`}
+                </Text>
+                <Button
+                  onClick={() => {
+                    setSearchValue("");
+                    show({ search: "", status: "ALL" });
+                  }}
+                >
+                  Show all bundles
+                </Button>
+              </div>
+            ) : (
+              <>
+                <div className={`bl-row bl-row--head${selectedIds.length ? " bl-row--selected" : ""}`}>
+                  <Checkbox
+                    label="Select all bundles on this page"
+                    labelHidden
+                    checked={allSelected ? true : selectedIds.length ? "indeterminate" : false}
+                    onChange={toggleAll}
+                  />
+                  {selectedIds.length > 0 ? (
+                    <div className="bl-bulk">
+                      <strong>{selectedIds.length} selected</strong>
+                      <Button onClick={() => askConfirm("ACTIVE", selectedIds)}>Activate</Button>
+                      <Button onClick={() => askConfirm("PAUSED", selectedIds)}>Pause</Button>
+                      <Button tone="critical" onClick={() => askConfirm("delete", selectedIds)}>
+                        Delete
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      <span>Bundle</span>
+                      <span>Status</span>
+                      <span>Applies to</span>
+                      <span>Type</span>
+                      <span>Created</span>
+                    </>
+                  )}
+                </div>
 
-                        padding="200"
-                      >
-                        <Icon source={MagicIcon} tone="magic" />
-                      </Box>
+                {bundles.map((bundle) => {
+                  const type = BUNDLE_TYPES[bundle.bundleType] ?? BUNDLE_TYPES.VOLUME_DISCOUNT;
+                  const editPath = getBundleEditPath(bundle);
+                  const active = bundle.status === "ACTIVE";
+                  return (
+                    <div className="bl-row" key={bundle.id}>
+                      <Checkbox
+                        label={`Select ${bundle.name}`}
+                        labelHidden
+                        checked={selectedIds.includes(bundle.id)}
+                        onChange={() => toggleSelect(bundle.id)}
+                      />
+                      <div className="bl-name">
+                        <span className="be-chip"><EditorIcon d={type.icon} /></span>
+                        <div>
+                          <div className="bl-name__line">
+                            <Text as="span" fontWeight="semibold">
+                              <Link url={editPath} monochrome removeUnderline>
+                                {bundle.name}
+                              </Link>
+                            </Text>
+                            <BundlePlanBadge plan={bundlePlans[bundle.id]} />
+                          </div>
+                          <Text as="span" variant="bodySm" tone="subdued">
+                            {bundleSummary(bundle)}
+                          </Text>
+                        </div>
+                      </div>
+                      <div className="bl-status">
+                        <Badge tone={active ? "success" : "warning"}>
+                          {active ? "Active" : "Paused"}
+                        </Badge>
+                      </div>
+                      <div className="bl-applies">
+                        {bundle.bundleType === "STANDALONE_BUNDLE"
+                          ? "Bundle page"
+                          : bundle.productSelectionType === "ALL_PRODUCTS"
+                            ? "All products"
+                            : "Specific products"}
+                      </div>
+                      <div className="bl-type">{type.label}</div>
+                      {/* The server may be in another time zone than the merchant. */}
+                      <div className="bl-date" suppressHydrationWarning>
+                        {new Date(bundle.createdAt).toLocaleDateString("en-US", {
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                        })}
+                      </div>
+                      <div className="bl-menu">
+                        <Popover
+                          active={openMenuId === bundle.id}
+                          onClose={() => setOpenMenuId(null)}
+                          activator={
+                            <Button
+                              variant="tertiary"
+                              icon={MenuHorizontalIcon}
+                              accessibilityLabel={`More actions for ${bundle.name}`}
+                              onClick={() =>
+                                setOpenMenuId(openMenuId === bundle.id ? null : bundle.id)
+                              }
+                            />
+                          }
+                        >
+                          <ActionList
+                            items={[
+                              {
+                                content: "Edit",
+                                onAction: () => {
+                                  setOpenMenuId(null);
+                                  navigate(editPath);
+                                },
+                              },
+                              {
+                                content: "Delete",
+                                destructive: true,
+                                onAction: () => {
+                                  setOpenMenuId(null);
+                                  askConfirm("delete", [bundle.id]);
+                                },
+                              },
+                            ]}
+                          />
+                        </Popover>
+                      </div>
+                    </div>
+                  );
+                })}
 
-                      <BlockStack gap="050">
-                        <Text as="h3" variant="headingSm">
-                          Manage bundles easily
-                        </Text>
-
-                        <Text as="p" variant="bodySm" tone="subdued">
-                          Create different bundle types and apply them to
-                          products or collections to drive more sales.
-                        </Text>
-                      </BlockStack>
-                    </InlineStack>
-
-                    <Button url="https://help.shopify.com" external>
-                      Learn more
-                    </Button>
-                  </InlineStack>
-                </Card>
-              </BlockStack>
-            </Layout.Section>
-          </Layout>
-        </BlockStack>
-
-        {/* Confirmation Modal */}
-
-        <Modal
-          open={confirmModal.open}
-
-          onClose={() =>
-            setConfirmModal({
-              open: false,
-
-              action: null,
-
-              title: "",
-
-              body: "",
-
-              confirmLabel: "",
-            })
-          }
-
-          title={confirmModal.title}
-
-          primaryAction={{
-            content: confirmModal.confirmLabel,
-
-            onAction: handleConfirm,
-
-            destructive: confirmModal.action === "delete", // delete pe red button
-          }}
-
-          secondaryActions={[
-            {
-              content: "No, I changed my mind",
-
-              onAction: () =>
-                setConfirmModal({
-                  open: false,
-
-                  action: null,
-
-                  title: "",
-
-                  body: "",
-
-                  confirmLabel: "",
-                }),
-            },
-          ]}
-        >
-          <Modal.Section>
-            <TextContainer>
-              <Text as="p">{confirmModal.body}</Text>
-            </TextContainer>
-          </Modal.Section>
-        </Modal>
+                {totalPages > 1 && (
+                  <div className="bl-pages">
+                    <Pagination
+                      label={`Page ${page} of ${totalPages}`}
+                      hasPrevious={page > 1}
+                      hasNext={page < totalPages}
+                      onPrevious={() => show({ page: page - 1 })}
+                      onNext={() => show({ page: page + 1 })}
+                    />
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
       </div>
+
+      <Modal
+        open={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        title={modalText.title}
+        primaryAction={{
+          content: modalText.button,
+          onAction: handleConfirm,
+          destructive: confirm.action === "delete",
+        }}
+        secondaryActions={[{ content: "Cancel", onAction: () => setConfirmOpen(false) }]}
+      >
+        <Modal.Section>
+          <Text as="p">{modalText.body}</Text>
+        </Modal.Section>
+      </Modal>
     </Page>
   );
 }
+
+const EXAMPLE_OFFERS = [
+  { quantity: 2, percent: 10, before: "$200.00", after: "$180.00" },
+  { quantity: 3, percent: 15, before: "$300.00", after: "$255.00" },
+  { quantity: 4, percent: 20, before: "$400.00", after: "$320.00" },
+];
+
+/** Shown until the shop has its first bundle. */
+function FirstBundle({ createButton }: { createButton: ReactNode }) {
+  return (
+    <>
+      <div className="be-card bl-first">
+        <div className="bl-first__text">
+          <h2>Sell more with your first bundle</h2>
+          <p>Show an offer on your product page and customers will see what they save.</p>
+          <ul>
+            {[
+              "Discount is applied automatically at checkout",
+              "Works with one product or your whole shop",
+              "Pause or change it at any time",
+            ].map((text) => (
+              <li key={text}>
+                <EditorIcon d={EDITOR_ICONS.check} />
+                {text}
+              </li>
+            ))}
+          </ul>
+          {createButton}
+        </div>
+        <div className="bl-example">
+          <div className="bl-example__card" role="img" aria-label="Example of an offer on a product page">
+            <div className="bl-product">
+              <span><EditorIcon d={EDITOR_ICONS.image} /></span>
+              <div>
+                <strong>Your product</strong>
+                <div>$100.00</div>
+              </div>
+            </div>
+            {EXAMPLE_OFFERS.map((offer) => (
+              <div className="bl-offer" key={offer.quantity}>
+                <i />
+                <div>
+                  <strong>Buy {offer.quantity}</strong>
+                  <span className="be-save">Save {offer.percent}%</span>
+                </div>
+                <div className="bl-offer__price">
+                  <strong>{offer.after}</strong>
+                  <s>{offer.before}</s>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+      <h2 className="bl-types__title">Or start with an offer type</h2>
+      <div className="bl-types">
+        {Object.entries(BUNDLE_TYPES).map(([type, { label, hint, icon }]) => (
+          <RouterLink key={type} to={getNewBundlePath(type)} className="be-card">
+            <span className="be-chip"><EditorIcon d={icon} /></span>
+            <span>
+              <strong>{label}</strong>
+              <span>{hint}</span>
+            </span>
+            <EditorIcon d={EDITOR_ICONS.chevron} />
+          </RouterLink>
+        ))}
+      </div>
+    </>
+  );
+}
+
+const listCss = `
+.bl { --p-color-text-link: #4b22c9; display: grid; gap: 16px; padding-top: 8px; color: #303030; }
+.bl .Polaris-Button--variantPrimary { background: #4b22c9; box-shadow: none; }
+.bl .Polaris-Button--variantPrimary:hover { background: #3d1aa8; }
+.bl-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
+.bl-top h1 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 650; }
+.bl-list { min-width: 0; }
+.bl-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; }
+.bl-tabs { display: flex; gap: 6px; }
+.bl-tab { padding: 6px 12px; border: 0; border-radius: 8px; background: none; font: inherit; font-weight: 550; color: #616161; white-space: nowrap; cursor: pointer; }
+.bl-tab:hover { background: #f6f6f8; }
+.bl-tab[aria-pressed="true"] { background: #f1eefc; color: #4b22c9; }
+.bl-tab:focus-visible { outline: 2px solid #4b22c9; outline-offset: 1px; }
+.bl-search { width: 270px; }
+.bl-row { display: grid; grid-template-columns: 20px minmax(0, 2.3fr) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.3fr) minmax(0, 1.1fr) 32px; gap: 16px; align-items: center; padding: 13px 20px; border-top: 1px solid #eeeef1; }
+.bl-row:not(.bl-row--head):hover { background: #fafafb; }
+.bl-row:last-child { border-radius: 0 0 14px 14px; }
+.bl-row--head { min-height: 48px; padding-block: 8px; background: #fafafb; color: #616161; font-size: 13px; }
+.bl-bulk { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: #303030; }
+.bl-bulk strong { margin-right: 6px; }
+.bl-name { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.bl-name > div { min-width: 0; overflow-wrap: anywhere; }
+.bl-name__line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.bl-date { color: #616161; }
+.bl-menu, .bl-menu > div { display: flex; justify-content: flex-end; }
+.bl-none { display: grid; justify-items: center; gap: 14px; padding: 56px 20px; border-top: 1px solid #eeeef1; text-align: center; overflow-wrap: anywhere; }
+.bl-pages { display: flex; justify-content: center; padding: 12px 20px; border-top: 1px solid #eeeef1; }
+.bl-first { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 500px); overflow: hidden; font-size: 14px; }
+.bl-first__text { align-self: center; padding: 40px 40px 40px 44px; }
+.bl-first h2 { margin: 0; font-size: 28px; line-height: 36px; font-weight: 650; letter-spacing: -0.4px; }
+.bl-first h2 + p { max-width: 430px; margin: 10px 0 0; font-size: 15px; line-height: 23px; color: #616161; }
+.bl-first ul { margin: 20px 0 26px; padding: 0; list-style: none; }
+.bl-first li { display: flex; align-items: center; gap: 10px; margin: 11px 0; }
+.bl-first li svg { width: 18px; height: 18px; flex-shrink: 0; color: #0c7a43; }
+.bl-first .Polaris-Button { padding: 10px 18px; }
+.bl-example { padding: 30px 50px; background: linear-gradient(150deg, #efebfd, #ddd4fa); }
+.bl-example__card { padding: 18px 20px; border-radius: 14px; background: #fff; box-shadow: 0 14px 34px rgba(75, 34, 201, 0.13); }
+.bl-product { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; color: #616161; }
+.bl-product strong { font-size: 15px; color: #303030; }
+.bl-product > span { display: grid; place-items: center; width: 60px; height: 60px; flex-shrink: 0; border-radius: 10px; background: linear-gradient(145deg, #eceaf4, #dcd8ea); color: #9a93b8; }
+.bl-product svg { width: 24px; height: 24px; }
+.bl-offer { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 12px 14px; border: 1px solid #dedee4; border-radius: 10px; }
+.bl-offer strong { display: block; }
+.bl-offer .be-save { display: inline-block; margin-top: 3px; padding: 1px 8px; font-size: 12px; }
+.bl-offer i { width: 16px; height: 16px; flex-shrink: 0; border: 1.5px solid #a5a5ae; border-radius: 50%; background: #fff; }
+.bl-offer__price { margin-left: auto; text-align: right; }
+.bl-offer s { font-size: 12.5px; color: #616161; }
+.bl-product + .bl-offer { border-color: #4b22c9; background: #f8f6ff; box-shadow: inset 0 0 0 0.5px #4b22c9; }
+.bl-product + .bl-offer i { border: 5px solid #4b22c9; }
+.bl-types__title { margin: 8px 0 -4px; font-size: 16px; line-height: 24px; font-weight: 650; }
+.bl-types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.bl-types a { display: flex; align-items: center; gap: 14px; padding: 16px; font-size: 14px; color: inherit; text-decoration: none; transition: border-color 0.15s ease; }
+.bl-types a:hover { border-color: #4b22c9; }
+.bl-types a:focus-visible { outline: 2px solid #4b22c9; outline-offset: 1px; }
+.bl-types a > span:nth-child(2) { min-width: 0; }
+.bl-types strong { display: block; }
+.bl-types strong + span { font-size: 13px; color: #616161; }
+.bl-types a > svg { width: 18px; height: 18px; flex-shrink: 0; margin-left: auto; color: #8a8a8a; }
+@media (max-width: 900px) {
+  .bl-first { grid-template-columns: minmax(0, 1fr); }
+  .bl-first__text { padding: 28px; }
+  .bl-types { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bl-row { grid-template-columns: 20px minmax(0, 1fr) auto 32px; gap: 4px 12px; }
+  .bl-row--head > span:not(:first-child):not(:nth-child(2)) { display: none; }
+  .bl-applies { display: none; }
+  .bl-menu { grid-area: 1 / 4; }
+  .bl-type, .bl-date { grid-row: 2; font-size: 13px; color: #616161; }
+  .bl-type { grid-column: 2; padding-left: 50px; }
+  .bl-status { justify-self: end; }
+  .bl-date { grid-column: 3 / -1; text-align: right; }
+}
+@media (max-width: 600px) {
+  .bl { padding: 12px 12px 0; }
+  .bl-bar { flex-direction: column; align-items: stretch; padding: 12px; }
+  .bl-search { width: auto; }
+  .bl-row { padding-inline: 12px; }
+  .bl-first__text { padding: 20px; }
+  .bl-first h2 { font-size: 23px; line-height: 30px; }
+  .bl-example { padding: 20px; }
+  .bl-types { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+}
+`;

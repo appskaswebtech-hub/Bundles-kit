@@ -1,7 +1,7 @@
 import type { LoaderFunctionArgs } from "@remix-run/node";
 import { json } from "@remix-run/node";
 import db from "../db.server";
-import { getShopColors } from "../models/bundle.server"; // ✅ Import add kiya
+import { getShopColors, shouldShowBranding } from "../models/bundle.server"; // ✅ Import add kiya
 import { verifyProxySignature } from "../utils/verifyProxy.server";
 import { isMixMatchType, mixMatchInclude, serializeMixMatch } from "../utils/mixMatch.server";
 
@@ -75,6 +75,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // ✅ Colors top level pe, bundle ke andar nahi
   const payload = {
     colors: shopColors,
+    showBranding: await shouldShowBranding(shop, widgetType),
     bundles: matchingBundles.map((b) => ({
       id: b.id,
       name: b.name,

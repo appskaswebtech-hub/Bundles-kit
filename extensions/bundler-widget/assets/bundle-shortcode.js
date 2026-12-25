@@ -3,8 +3,8 @@
  *
  * Loaded on every page by the "Bundle shortcode" app embed. Finds
  * [bundlekit id="..."] in the page text, replaces it with a quantity-break /
- * volume-discount widget for the product chosen in the admin, and adds that
- * product to the cart.
+ * volume-discount widget for the bundle's products. With more than one product
+ * the customer first picks one; that product is added to the cart.
  *
  * Fully self-contained: it uses its own class names (bdlrkit-sc*) so the
  * product-page widgets (bundler-widget.js / volume-widget.js), which query
@@ -259,14 +259,18 @@
             root.appendChild(mount);
           });
         }
-        if (!data || !data.bundle || !data.product || !data.product.handle) {
+        var listed = (data && (data.products || (data.product && [data.product]))) || [];
+        if (!data || !data.bundle || !listed.length) {
           throw new Error('Bundle unavailable (' + ((data && data.reason) || 'unknown') + ')');
         }
-        return fetchJson(ROOT_URL + 'products/' + encodeURIComponent(data.product.handle) + '.js')
-          .then(function (product) {
-            if (data.colors) applyColors(root, data.colors);
-            renderWidget(root, data.bundle, product);
-          });
+        return loadProducts(listed).then(function (products) {
+          if (!products.length) throw new Error('No products available');
+          if (data.colors) applyColors(root, data.colors);
+          // Start with a product that can be bought.
+          var first = 0;
+          while (first < products.length && !isAvailable(products[first])) first++;
+          renderWidget(root, data.bundle, products, first < products.length ? first : 0, 0);
+        });
       })
       .catch(function (err) {
         // Never leave the raw shortcode or an empty skeleton on the page.
@@ -275,12 +279,65 @@
         if (parent) parent.removeChild(root);
         if (DESIGN_MODE && parent && parent.hasAttribute('data-bundlekit-shortcode')) {
           showEditorNotice(parent, 'Bundle shortcode widget: this bundle can\'t be shown. Check that it is active, ' +
-            'its widget is shown, a product is selected for the shortcode, and your plan is Advanced.');
+            'its widget is shown, it has products, and your plan is Advanced.');
         }
       });
   }
 
-  function renderWidget(root, bundle, product) {
+  // Live data of the bundle's products. One that fails to load (deleted,
+  // unpublished) is left out instead of breaking the widget.
+  function loadProducts(listed) {
+    return Promise.all(listed.map(function (item) {
+      return fetchJson(ROOT_URL + 'products/' + encodeURIComponent(item.handle) + '.js')
+        .catch(function (err) {
+          console.warn('[Bundler shortcode] Skipping product', item.handle, '-', err.message);
+          return null;
+        });
+    })).then(function (products) {
+      return products.filter(function (p) { return p && p.variants && p.variants.length; });
+    });
+  }
+
+  function isAvailable(product) {
+    return product.variants.some(function (v) { return v.available; });
+  }
+
+  // Shopify CDN images accept a width param; ask for a sensible size.
+  function sizedImage(src, width) {
+    return src + (src.indexOf('?') === -1 ? '?' : '&') + 'width=' + width;
+  }
+
+  // One card per product; nothing to choose with a single product.
+  function productCards(products, productIdx) {
+    if (products.length < 2) return '';
+    var out =
+      '<fieldset class="bdlrkit-sc__products">' +
+        '<legend class="bdlrkit-sc__picker-label">' + escapeHtml(config.chooseProductText || 'Choose a product') + '</legend>' +
+        '<div class="bdlrkit-sc__cards">';
+    products.forEach(function (p, idx) {
+      var selected = idx === productIdx;
+      var available = isAvailable(p);
+      var first = p.variants.filter(function (v) { return v.available; })[0] || p.variants[0];
+      out +=
+        '<button type="button" class="bdlrkit-sc__card' +
+          (selected ? ' bdlrkit-sc__card--selected' : '') +
+          (available ? '' : ' bdlrkit-sc__card--soldout') + '"' +
+          ' data-product-index="' + idx + '" aria-pressed="' + selected + '">' +
+          '<span class="bdlrkit-sc__card-media">' +
+            (p.featured_image ? '<img src="' + escapeHtml(sizedImage(p.featured_image, 240)) + '" alt="" loading="lazy">' : '') +
+          '</span>' +
+          '<span class="bdlrkit-sc__card-title">' + escapeHtml(p.title) + '</span>' +
+          '<span class="bdlrkit-sc__card-price">' +
+            escapeHtml(available ? formatMoney(first.price / 100) : (config.soldOutText || 'Sold out')) +
+          '</span>' +
+        '</button>';
+    });
+    return out + '</div></fieldset>';
+  }
+
+  // Draws the widget for one of the products; choosing another draws it again.
+  function renderWidget(root, bundle, products, productIdx, selectedIdx) {
+    var product = products[productIdx];
     var breaks = bundle.quantityBreaks || [];
     var variants = product.variants || [];
     if (!breaks.length || !variants.length) throw new Error('Nothing to render');
@@ -288,7 +345,6 @@
     var isVolume = bundle.bundleType === 'VOLUME_DISCOUNT';
     var available = variants.filter(function (v) { return v.available; });
     var variant = available[0] || variants[0];
-    var selectedIdx = 0;
 
     // Product options (Size, Color, ...) with their values, shown as pill
     // buttons like the theme's own variant picker. /products/<handle>.js
@@ -329,6 +385,7 @@
             '<s class="bdlrkit-sc__unit-price-compare"></s>' +
             '<span class="bdlrkit-sc__soldout-badge">' + escapeHtml(config.soldOutText || 'Sold out') + '</span>' +
           '</div>' +
+          productCards(products, productIdx) +
           (hasVariantPicker ? '<div class="bdlrkit-sc__variant-picker"></div>' : '') +
           '<div class="bdlrkit-sc__title">' + escapeHtml(bundle.title) + '</div>' +
           '<div class="bdlrkit-sc__options" role="radiogroup"></div>' +
@@ -350,10 +407,19 @@
     var priceEl = root.querySelector('.bdlrkit-sc__unit-price-current');
     var compareEl = root.querySelector('.bdlrkit-sc__unit-price-compare');
     var soldOutEl = root.querySelector('.bdlrkit-sc__soldout-badge');
+    var cardsEl = root.querySelector('.bdlrkit-sc__cards');
 
-    // Shopify CDN images accept a width param; ask for a sensible size.
-    function sizedImage(src) {
-      return src + (src.indexOf('?') === -1 ? '?' : '&') + 'width=1000';
+    if (cardsEl) {
+      cardsEl.addEventListener('click', function (e) {
+        var card = e.target.closest('.bdlrkit-sc__card');
+        if (!card) return;
+        var idx = parseInt(card.getAttribute('data-product-index'), 10);
+        if (idx === productIdx) return;
+        var scrolled = cardsEl.scrollLeft;
+        renderWidget(root, bundle, products, idx, selectedIdx);
+        root.querySelector('.bdlrkit-sc__cards').scrollLeft = scrolled;
+        root.querySelector('[data-product-index="' + idx + '"]').focus({ preventScroll: true });
+      });
     }
 
     // Price of the selected break (same as the product-page widget syncing the
@@ -374,7 +440,7 @@
       soldOutEl.hidden = !!variant.available;
       if (imageEl) {
         var src = (variant.featured_image && variant.featured_image.src) || product.featured_image;
-        imageEl.src = sizedImage(src);
+        imageEl.src = sizedImage(src, 1000);
       }
     }
 

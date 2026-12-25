@@ -430,6 +430,14 @@
 
   /* ─── Fetch & Init ─────────────────────────── */
 
+  // The server decides: only the Advanced plan can hide it.
+  function addBranding(root) {
+    var el = document.createElement('div');
+    el.className = 'bdlrkit-bundler-vd__branding';
+    el.textContent = 'Powered by BundleKit';
+    root.appendChild(el);
+  }
+
   function initWidget(root) {
     var productId    = root.dataset.productId;
     var rawPrice     = root.dataset.productPrice;
@@ -477,6 +485,7 @@
           });
           if (matchedBundle) {
             renderWidget(root, matchedBundle, basePrice, currency);
+            if (data.showBranding) addBranding(root);
           } else {
             console.warn('[Volume] No volume-discount bundle found for this product');
             root.classList.add('bdlrkit-bundler-vd--hidden');

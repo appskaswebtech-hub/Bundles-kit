@@ -22,7 +22,6 @@ import {
   PackageIcon,
   ChartVerticalIcon,
   PlusIcon,
-  ClockIcon,
   ChevronRightIcon,
   PauseCircleIcon,
   ArrowDiagonalIcon,
@@ -34,14 +33,15 @@ import {
 } from "@shopify/polaris-icons";
 
 import { authenticate } from "../shopify.server";
-import { BundlePlanBadge } from "../components/BundlePlanBadge";
+import { RecentBundles } from "../components/RecentBundles";
+import { OpenSetupGuideButton, SetupGuide, type SetupState } from "../components/SetupGuide";
 import { getBundlePlans } from "../utils/bundlePlan.server";
 import db from "../db.server";
-import { bundleSummary, bundleSummaryCount } from "../utils/bundleSummary";
+import { bundleSummaryCount } from "../utils/bundleSummary";
 import { formatMoney } from "../utils/currency";
 import { getShopCurrency } from "../utils/shopCurrency.server";
 import { getShopPlanFromDB } from "../utils/planUtils";
-import { getBundleEditPath, getBundleLogoByType } from "../utils/bundleRoutes";
+import { getBundleLogoByType } from "../utils/bundleRoutes";
 
 function toNumber(value: unknown): number {
   return value == null ? 0 : Number(value);
@@ -230,7 +230,30 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       }
     : null;
 
+  // Setup guide: finished or hidden steps are remembered per shop.
+  const savedSteps = await db.onboardingStep.findMany({ where: { shopId: shop } });
+  const isDone = (stepKey: string) =>
+    savedSteps.some((step) => step.stepKey === stepKey && step.isCompleted);
+  // Standalone bundles are sold as their own product, so they need no widget.
+  const widgetBundle = await db.bundle.findFirst({
+    where: { shop, bundleType: { not: "STANDALONE_BUNDLE" } },
+    orderBy: { createdAt: "desc" },
+    select: { bundleType: true },
+  });
+  const setup: SetupState = {
+    hasBundle: totalBundles > 0,
+    themeDone: isDone("theme") || (totalBundles > 0 && !widgetBundle),
+    storeDone: isDone("store"),
+    bundleType: widgetBundle?.bundleType ?? null,
+    shop,
+  };
+  // Opened again by the merchant: stays until it's hidden, even with every step done.
+  const reopened = savedSteps.some((step) => step.stepKey === "hidden" && !step.isCompleted);
+  const allDone = setup.hasBundle && setup.themeDone && setup.storeDone;
+  const showSetup = reopened || (!isDone("hidden") && !allDone);
+
   return json({
+    setup: showSetup ? setup : null,
     totalBundles,
     activeBundles,
     pausedBundles,
@@ -278,6 +301,7 @@ function makeSparklineDot(color: string, length: number) {
 export default function Index() {
   const data = useLoaderData<typeof loader>();
   const {
+    setup,
     totalBundles,
     activeBundles,
     pausedBundles,
@@ -470,6 +494,7 @@ h2.Polaris-Text--root.Polaris-Text--headingSm.Polaris-Text--bold {
       ` }} />
 
         <BlockStack gap="600" {...({ className: "dashboard-node-006" } as any)}>
+          <InlineStack align="space-between" blockAlign="center" gap="300">
           <BlockStack
             gap="100"
             {...({ className: "dashboard-node-007" } as any)}
@@ -490,12 +515,20 @@ h2.Polaris-Text--root.Polaris-Text--headingSm.Polaris-Text--bold {
               Overview of your bundle performance and management
             </Text>
           </BlockStack>
+          {!setup && (
+            <Box paddingBlockEnd={{ xs: "400", md: "0" }}>
+              <OpenSetupGuideButton />
+            </Box>
+          )}
+          </InlineStack>
 
           {/* Welcome Banner */}
 
-          {totalBundles === 0 && (
+          {setup && <SetupGuide setup={setup} />}
+
+          {!setup && totalBundles === 0 && (
             <Banner
-              title="Get started with Bundler"
+              title="Get started with BUNDLE KIT"
 
               tone="info"
 
@@ -901,217 +934,7 @@ h2.Polaris-Text--root.Polaris-Text--headingSm.Polaris-Text--bold {
 
           {/* Recent Bundles */}
 
-          <Card {...({ className: "dashboard-node-057" } as any)}>
-            <BlockStack
-              gap="400"
-              {...({ className: "dashboard-node-058" } as any)}
-            >
-              <InlineStack
-                align="space-between"
-                blockAlign="center"
-                {...({ className: "dashboard-node-059" } as any)}
-              >
-                <InlineStack
-                  gap="200"
-                  blockAlign="center"
-                  {...({ className: "dashboard-node-060" } as any)}
-                >
-                  <Icon
-                    source={ClockIcon}
-                    tone="subdued"
-                    {...({ className: "dashboard-node-061" } as any)}
-                  />
-
-                  <Text
-                    as="h2"
-                    variant="headingMd"
-                    {...({ className: "dashboard-node-062" } as any)}
-                  >
-                    Recent Bundles
-                  </Text>
-                </InlineStack>
-
-                <div className="violet-button-wrapper nr-primary-action dashboard-node-063">
-                  <Button
-                    icon={PlusIcon}
-
-                    onClick={() => navigate("/app/bundles/new")}
-
-                    {...({ className: "dashboard-node-064" } as any)}
-                  >
-                    Create bundle
-                  </Button>
-                </div>
-              </InlineStack>
-              <Divider />
-
-              {recentBundles.length === 0 ? (
-                <Box
-                  paddingBlockStart="400"
-                  paddingBlockEnd="400"
-                  {...({ className: "dashboard-node-065" } as any)}
-                >
-                  <BlockStack
-                    gap="200"
-                    inlineAlign="center"
-                    {...({ className: "dashboard-node-066" } as any)}
-                  >
-                    <Text
-                      as="p"
-                      tone="subdued"
-                      alignment="center"
-                      {...({ className: "dashboard-node-067" } as any)}
-                    >
-                      No bundles yet. Create your first bundle to get started.
-                    </Text>
-                  </BlockStack>
-                </Box>
-              ) : (
-                <BlockStack
-                  gap="300"
-                  {...({ className: "dashboard-node-068" } as any)}
-                >
-                  {recentBundles.map((bundle: any) => (
-                    <Box
-                      key={bundle.id}
-
-                      padding="100"
-
-                      borderWidth="025"
-
-                      borderColor="border"
-
-                      borderRadius="200"
-
-                      {...({ className: "dashboard-node-069" } as any)}
-                    >
-                      <InlineStack
-                        align="space-between"
-                        blockAlign="center"
-                        {...({ className: "dashboard-node-070" } as any)}
-                      >
-                        {/* Fixed-width name column, so the plan badges line up */}
-                        <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-                        <div style={{ width: "min(300px, 50vw)", overflowWrap: "anywhere" }}>
-                        <InlineStack
-                          gap="300"
-                          blockAlign="center"
-                          align="start"
-                          wrap={false}
-                          {...({ className: "dashboard-node-071" } as any)}
-                        >
-                          <Box
-                            {...({ className: "dashboard-node-072" } as any)}
-                          >
-                            <img
-                              src={
-                                getBundleLogoByType(bundle.bundleType) ||
-                                bundleTypeImages[
-                                  bundle.name as keyof typeof bundleTypeImages
-                                ] ||
-                                "/bundle-logo/Standalone-bundle.png"
-                              }
-
-                              alt={bundle.name}
-
-                              style={{
-                                width: "50px",
-
-                                height: "50px",
-
-                                objectFit: "contain",
-                              }}
-
-                              {...({ className: "dashboard-node-073" } as any)}
-                            />
-                          </Box>
-
-                          <BlockStack
-                            gap="100"
-                            {...({ className: "dashboard-node-074" } as any)}
-                          >
-                            <Text
-                              as="p"
-
-                              variant="bodyMd"
-
-                              fontWeight="semibold"
-
-                              {...({ className: "dashboard-node-075" } as any)}
-                            >
-                              {bundle.name}
-                            </Text>
-
-                            <Text
-                              as="span"
-                              variant="bodySm"
-                              tone="subdued"
-                              {...({ className: "dashboard-node-076" } as any)}
-                            >
-                              {bundleSummary(bundle)}
-                            </Text>
-                          </BlockStack>
-                        </InlineStack>
-                        </div>
-                        <BundlePlanBadge plan={bundlePlans[bundle.id]} />
-                        </div>
-
-                        <InlineStack
-                          gap="300"
-                          blockAlign="center"
-                          {...({ className: "dashboard-node-077" } as any)}
-                        >
-                          <Badge
-                            tone={
-                              bundle.status === "ACTIVE"
-                                ? "success"
-                                : "warning"
-                            }
-
-                            {...({ className: "dashboard-node-078" } as any)}
-                          >
-                            {bundle.status === "ACTIVE" ? "ACTIVE" : "PAUSED"}
-                          </Badge>
-
-                          <InlineStack
-                            gap="0"
-                            blockAlign="center"
-                            wrap={false}
-                            {...({ className: "dashboard-node-079" } as any)}
-                          >
-                            <div className="dash-edit-btn nr-edit-action dashboard-node-080">
-                              <Button
-                                variant="plain"
-
-                                onClick={() =>
-                                  navigate(
-                                    getBundleEditPath(bundle, "dashboard"),
-                                  )
-                                }
-
-                                {...({
-                                  className: "dashboard-node-081",
-                                } as any)}
-                              >
-                                Edit
-                              </Button>
-                            </div>
-
-                            <Icon
-                              source={ChevronRightIcon}
-                              tone="subdued"
-                              {...({ className: "dashboard-node-082" } as any)}
-                            />
-                          </InlineStack>
-                        </InlineStack>
-                      </InlineStack>
-                      <Divider />
-                    </Box>
-                  ))}
-                </BlockStack>
-              )}
-            </BlockStack>
-          </Card>
+          <RecentBundles bundles={recentBundles} plans={bundlePlans} />
         </BlockStack>
 
         {/* Analytic seciton card */}
@@ -1446,10 +1269,7 @@ h2.Polaris-Text--root.Polaris-Text--headingSm.Polaris-Text--bold {
             </Card>
 
             <Card {...({ className: "dashboard-node-117" } as any)}>
-              <BlockStack
-                gap="400"
-                {...({ className: "dashboard-node-118" } as any)}
-              >
+              <BlockStack gap="400">
                 {/* Header */}
 
                 <InlineStack
@@ -1588,10 +1408,7 @@ h2.Polaris-Text--root.Polaris-Text--headingSm.Polaris-Text--bold {
               padding="400"
               {...({ className: "dashboard-node-134" } as any)}
             >
-              <BlockStack
-                gap="400"
-                {...({ className: "dashboard-node-135" } as any)}
-              >
+              <BlockStack gap="400">
                 {/* Header */}
 
                 <InlineStack
@@ -1821,7 +1638,7 @@ h2.Polaris-Text--root.Polaris-Text--headingSm.Polaris-Text--bold {
                   {/* Item 4 */}
 
                   <div
-                    onClick={() => navigate("/app/settings1")}
+                    onClick={() => navigate("/app/settings")}
 
                     style={{ cursor: "pointer", paddingBlock: "8px" }}
 

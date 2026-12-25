@@ -220,3 +220,11 @@
   align-items: center;
   gap: 6px;
 }
+
+.bdlrkit-bundler-vd__branding {
+  padding: 8px 0 2px;
+  color: #757575;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}

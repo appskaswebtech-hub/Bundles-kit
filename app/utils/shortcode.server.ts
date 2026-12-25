@@ -2,6 +2,8 @@ import { json } from "@remix-run/node";
 import db from "../db.server";
 import { checkAppAccess } from "./checkAccess.server";
 import { getShopPlanFromDB } from "./planUtils";
+import { unauthenticated } from "../shopify.server";
+import { MAX_SHORTCODE_PRODUCTS, savedProductIds } from "./shortcodeProducts";
 
 // Bundle types that support the "Bundle shortcode" feature.
 export const SHORTCODE_BUNDLE_TYPES = ["QUANTITY_BREAKS", "VOLUME_DISCOUNT"];
@@ -29,12 +31,48 @@ export function isProductTargeted(
   productId: string,
 ) {
   if (bundle.productSelectionType === "ALL_PRODUCTS") return true;
-  try {
-    const ids = JSON.parse(bundle.selectedProductIds || "[]");
-    return ids.includes(productId) || ids.includes(Number(productId));
-  } catch {
-    return false;
-  }
+  return savedProductIds(bundle.selectedProductIds).includes(String(productId));
+}
+
+type StoreProduct = { id: string; handle: string };
+
+// The storefront asks on every page view, so product handles are kept for a while.
+const HANDLES_TTL_MS = 5 * 60 * 1000;
+const handlesCache = new Map<string, { expires: number; products: StoreProduct[] }>();
+
+/**
+ * Products a bundle's shortcode shows, in the bundle's order. Only IDs are saved,
+ * and the storefront loads products by handle, so the handles come from Shopify.
+ */
+export async function getShortcodeProducts(
+  shop: string,
+  selectedProductIds: string | null,
+): Promise<StoreProduct[]> {
+  const ids = savedProductIds(selectedProductIds).slice(0, MAX_SHORTCODE_PRODUCTS);
+  if (ids.length === 0) return [];
+
+  const key = `${shop}:${ids.join(",")}`;
+  const cached = handlesCache.get(key);
+  if (cached && cached.expires > Date.now()) return cached.products;
+
+  const { admin } = await unauthenticated.admin(shop);
+  const response = await admin.graphql(
+    `#graphql
+    query shortcodeProducts($ids: [ID!]!) {
+      nodes(ids: $ids) {
+        ... on Product { id handle status }
+      }
+    }`,
+    { variables: { ids: ids.map((id) => `gid://shopify/Product/${id}`) } },
+  );
+  const { data } = await response.json();
+  const products: StoreProduct[] = (data?.nodes ?? [])
+    .filter((node: any) => node?.handle && node.status === "ACTIVE")
+    .map((node: any) => ({ id: String(node.id).split("/").pop()!, handle: node.handle }));
+
+  if (handlesCache.size >= 500) handlesCache.clear();
+  handlesCache.set(key, { expires: Date.now() + HANDLES_TTL_MS, products });
+  return products;
 }
 
 /**

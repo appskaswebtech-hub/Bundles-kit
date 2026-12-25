@@ -3,7 +3,7 @@ import db from "../db.server";
 import { getShopColors } from "../models/bundle.server";
 import { verifyProxySignature } from "../utils/verifyProxy.server";
 import { getShopPlanFromDB } from "../utils/planUtils";
-import { SHORTCODE_BUNDLE_TYPES, isProductTargeted } from "../utils/shortcode.server";
+import { SHORTCODE_BUNDLE_TYPES, getShortcodeProducts, isProductTargeted } from "../utils/shortcode.server";
 import { MIX_MATCH_TYPES, mixMatchInclude, serializeMixMatch } from "../utils/mixMatch.server";
 
 // Storefront endpoint for [bundlekit id="..."] shortcodes.
@@ -85,15 +85,29 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     include: { quantityBreaks: { orderBy: { sortOrder: "asc" } } },
   });
 
-  if (!bundle || !bundle.shortcodeProductId || !bundle.shortcodeProductHandle) {
-    return respond({ bundle: null, reason: "not_found" });
-  }
+  if (!bundle) return respond({ bundle: null, reason: "not_found" });
 
-  // The discount function only discounts targeted products — don't show a
-  // discount the checkout won't honour.
-  if (!isProductTargeted(bundle, bundle.shortcodeProductId)) {
-    return respond({ bundle: null, reason: "product_not_targeted" });
+  // The product chosen in the app: needed for "All products" bundles, and set on
+  // older shortcodes. The discount function only discounts targeted products —
+  // don't show a discount the checkout won't honour.
+  const chosen =
+    bundle.shortcodeProductId &&
+    bundle.shortcodeProductHandle &&
+    isProductTargeted(bundle, bundle.shortcodeProductId)
+      ? { id: bundle.shortcodeProductId, handle: bundle.shortcodeProductHandle }
+      : null;
+
+  // A bundle with its own product list shows all of them.
+  let products = chosen ? [chosen] : [];
+  if (bundle.productSelectionType !== "ALL_PRODUCTS") {
+    try {
+      const listed = await getShortcodeProducts(shop, bundle.selectedProductIds);
+      if (listed.length > 0) products = listed;
+    } catch (err) {
+      console.error("[Shortcode] Product lookup failed:", err);
+    }
   }
+  if (products.length === 0) return respond({ bundle: null, reason: "no_products" });
 
   const widgetType = WIDGET_TYPE_BY_BUNDLE_TYPE[bundle.bundleType];
   const colors = await getShopColors(shop, widgetType);
@@ -101,11 +115,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   return respond({
     colors,
     widgetType,
-    product: {
-      id: bundle.shortcodeProductId,
-      handle: bundle.shortcodeProductHandle,
-      title: bundle.shortcodeProductTitle,
-    },
+    products,
+    // Read by widget versions from before `products` existed.
+    product: chosen ?? products[0],
     // Same shape as api.widget-data bundles, so the widget renderers can be reused.
     bundle: {
       id: bundle.id,

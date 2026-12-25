@@ -155,6 +155,45 @@ async function fetchBundleVariants(admin: any, productId: string): Promise<Bundl
 }
 
 /**
+ * Which of these products are bundles themselves. Shopify doesn't allow a bundle
+ * inside another bundle. If the lookup fails nothing is reported here, and
+ * Shopify still refuses the bundle when it is synced.
+ */
+export async function findBundleProducts(admin: any, productIds: string[]): Promise<string[]> {
+  try {
+    const response = await admin.graphql(
+      `#graphql
+      query findBundleProducts($ids: [ID!]!) {
+        nodes(ids: $ids) {
+          ... on Product {
+            id
+            variants(first: 1) {
+              nodes { productVariantComponents(first: 1) { nodes { id } } }
+            }
+          }
+        }
+      }`,
+      { variables: { ids: productIds.map((id) => `gid://shopify/Product/${id}`) } },
+    );
+    const { data } = await response.json();
+    return (data?.nodes ?? [])
+      .filter((p: any) => p?.variants?.nodes?.[0]?.productVariantComponents?.nodes?.length > 0)
+      .map((p: any) => p.id.split("/").pop());
+  } catch (err) {
+    console.error("[Bundler] Bundle product lookup failed:", err);
+    return [];
+  }
+}
+
+/** Shopify's own reasons, so the merchant sees what to fix. */
+const rejectedMessage = (userErrors: { message: string }[] | undefined) => {
+  const reasons = (userErrors ?? []).map((e) => e.message).join(" ");
+  return reasons
+    ? `Shopify couldn't create the bundle product: ${reasons}`
+    : "Shopify couldn't create the bundle product. Please try saving again.";
+};
+
+/**
  * Creates (or updates) the real Shopify **bundle product** that represents a
  * standalone bundle, using Shopify's native productBundleCreate/Update —
  * this is what makes checkout deduct each component's own inventory and
@@ -304,7 +343,7 @@ export async function syncStandaloneBundleProduct(
       const createErrors = createJson?.data?.productBundleCreate?.userErrors;
       if (createJson?.errors || createErrors?.length) {
         console.error("[Bundler] productBundleCreate errors:", createJson?.errors, createErrors);
-        return { error: "Shopify rejected the bundle. Check that every selected product has inventory tracking on." };
+        return { error: rejectedMessage(createErrors) };
       }
       const operationId = createJson?.data?.productBundleCreate?.productBundleOperation?.id;
       if (!operationId) {
@@ -329,7 +368,7 @@ export async function syncStandaloneBundleProduct(
       const updateErrors = updateJson?.data?.productBundleUpdate?.userErrors;
       if (updateJson?.errors || updateErrors?.length) {
         console.error("[Bundler] productBundleUpdate errors:", updateJson?.errors, updateErrors);
-        return { error: "Shopify rejected the bundle update. Check that every selected product has inventory tracking on." };
+        return { error: rejectedMessage(updateErrors) };
       }
       const operationId = updateJson?.data?.productBundleUpdate?.productBundleOperation?.id;
       if (!operationId) {
