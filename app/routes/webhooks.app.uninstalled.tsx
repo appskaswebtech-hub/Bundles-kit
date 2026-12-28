@@ -1,6 +1,7 @@
 import type { ActionFunctionArgs } from "@remix-run/node";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
+import { deleteSmartSubscriptionSettings } from "../utils/checkSmartSubscription.server";
 
 // ─── Delete the Shopify automatic discount using raw access token ───────────
 async function deleteShopifyDiscountViaToken(shop: string, accessToken: string) {
@@ -110,6 +111,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     }
   } catch (err) {
     console.error("[Uninstall] Shop/Settings deletion error:", err);
+  }
+
+  try {
+    await deleteSmartSubscriptionSettings(shop);
+  } catch (err) {
+    console.error("[Uninstall] Subscription settings deletion error:", err);
   }
 
   // ── Step 5: Delete sessions (always last) ─────────────────────────────────

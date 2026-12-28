@@ -22,8 +22,8 @@ export async function checkAppAccess(admin: any, billing: any) {
   try {
     const billingCheck = await billing.require({
       plans:     Object.values(PLANS).map((p) => p.name),
-      // isTest:    process.env.NODE_ENV !== "production",
-      isTest:    true,
+      // Test subscriptions count only while developing; the live app needs a real one.
+      isTest:    process.env.NODE_ENV !== "production",
       onFailure: () => null,
     });
 

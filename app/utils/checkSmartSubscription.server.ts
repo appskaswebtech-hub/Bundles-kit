@@ -2,20 +2,51 @@
 
 import db from "../db.server";
 
-export const SMART_SUB_GLOBAL_BUNDLE_ID = "__shop_global__";
+// A store's own settings sit in the same table as the bundles' settings, under
+// this id. One store must never read another store's API key.
+const shopRowId = (shop: string) => `shop:${shop}`;
 
-async function getStoredApiKey(): Promise<string | null> {
-  const settings = await db.bundleSubscriptionSettings.findUnique({
-    where: { bundle_id: SMART_SUB_GLOBAL_BUNDLE_ID },
+export type SmartSubscriptionSettings = {
+  smartIntegration: boolean;
+  enableVolumeDiscounts: boolean;
+  apiKey: string;
+};
+
+export async function getSmartSubscriptionSettings(shop: string): Promise<SmartSubscriptionSettings> {
+  const row = await db.bundleSubscriptionSettings.findUnique({
+    where: { bundle_id: shopRowId(shop) },
   });
-  return settings?.smartsubapikey || null;
+  return {
+    smartIntegration: row?.enable_smart_subscription ?? false,
+    enableVolumeDiscounts: row?.subscription_enabled ?? false,
+    apiKey: row?.smartsubapikey ?? "",
+  };
+}
+
+export async function saveSmartSubscriptionSettings(shop: string, settings: SmartSubscriptionSettings) {
+  const data = {
+    enable_smart_subscription: settings.smartIntegration,
+    subscription_enabled: settings.enableVolumeDiscounts,
+    smartsubapikey: settings.apiKey || null,
+  };
+  await db.bundleSubscriptionSettings.upsert({
+    where: { bundle_id: shopRowId(shop) },
+    update: data,
+    create: { bundle_id: shopRowId(shop), ...data },
+  });
+}
+
+/** Used when the app is uninstalled. */
+export async function deleteSmartSubscriptionSettings(shop: string) {
+  await db.bundleSubscriptionSettings.deleteMany({ where: { bundle_id: shopRowId(shop) } });
 }
 
 export async function checkSmartSubscriptionInstalled(
+  shop: string,
   apiKey?: string
 ): Promise<boolean> {
   try {
-    const key = apiKey || (await getStoredApiKey());
+    const key = apiKey || (await getSmartSubscriptionSettings(shop)).apiKey;
     if (!key) return false;
 
     const response = await fetch(
@@ -61,10 +92,11 @@ export type SmartSubscriptionPlan = {
 };
 
 export async function getSmartSubscriptionPlans(
+  shop: string,
   apiKey?: string
 ): Promise<SmartSubscriptionPlan[] | null> {
   try {
-    const key = apiKey || (await getStoredApiKey());
+    const key = apiKey || (await getSmartSubscriptionSettings(shop)).apiKey;
     if (!key) return null;
 
     const response = await fetch(

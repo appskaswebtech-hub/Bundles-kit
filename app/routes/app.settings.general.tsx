@@ -2,9 +2,6 @@ import type { LoaderFunctionArgs, ActionFunctionArgs } from "@remix-run/node";
 import { json } from "@remix-run/node";
 import {
   useLoaderData,
-  useSubmit,
-  useNavigation,
-  useActionData,
   useFetcher,
 } from "@remix-run/react";
 import { useState, useEffect } from "react";
@@ -25,8 +22,10 @@ import {
 } from "@shopify/polaris";
 import { ViewIcon, HideIcon } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
-import db from "../db.server";
-import { SMART_SUB_GLOBAL_BUNDLE_ID } from "../utils/checkSmartSubscription.server";
+import {
+  getSmartSubscriptionSettings,
+  saveSmartSubscriptionSettings,
+} from "../utils/checkSmartSubscription.server";
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -36,195 +35,95 @@ type SelectedSetting = "subscriptions" | "integrations";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
-
-  // Shop record fetch karo ya banao
-  let shopRecord = await db.shop.findUnique({
-    where: { shopDomain: session.shop },
-    include: { settings: true },
-  });
-
-  if (!shopRecord) {
-    shopRecord = await db.shop.create({
-      data: {
-        shopDomain: session.shop,
-        planName: "free",
-      },
-      include: { settings: true },
-    });
-  }
-
-  // Integration settings fetch karo
-  const integrationSettings = await db.shopSetting.findUnique({
-    where: {
-      shopId_widgetType: {
-        shopId: shopRecord.id,
-        widgetType: "integration",
-      },
-    },
-  });
-
-  // Smart Subscriptions API key (shop-wide, stored under a placeholder bundle_id)
-  const smartSubSettings = await db.bundleSubscriptionSettings.findUnique({
-    where: { bundle_id: SMART_SUB_GLOBAL_BUNDLE_ID },
-  });
-
-  return json({
-    shopId:               shopRecord.id,
-    planName:             shopRecord.planName,
-    smartIntegration:     integrationSettings?.smartIntegration     ?? true,
-    enableVolumeDiscounts: integrationSettings?.enableVolumeDiscounts ?? false,
-    smartSubApiKey:       smartSubSettings?.smartsubapikey ?? "",
-  });
+  return json(await getSmartSubscriptionSettings(session.shop));
 };
 
 // ─── ACTION ───────────────────────────────────────────────────────────────────
 
+const API_KEY_REQUIRED = "API key is required when this integration is enabled.";
+
+type SaveResult = { success: boolean; apiKeyError?: string; error?: string };
+
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { session } = await authenticate.admin(request);
-  const formData    = await request.formData();
-  const intent      = formData.get("intent");
+  const formData = await request.formData();
+  const settings = {
+    smartIntegration: formData.get("smartIntegration") === "true",
+    enableVolumeDiscounts: formData.get("enableVolumeDiscounts") === "true",
+    apiKey: String(formData.get("smartSubApiKey") ?? "").trim(),
+  };
 
-  if (intent === "saveApiKey") {
-    const smartIntegration = formData.get("smartIntegration") === "true";
-    const apiKey            = String(formData.get("smartSubApiKey") ?? "").trim();
-
-    if (smartIntegration && apiKey === "") {
-      return json(
-        { success: false as const, error: "API key is required when this integration is enabled." },
-        { status: 400 },
-      );
-    }
-
-    await db.bundleSubscriptionSettings.upsert({
-      where: { bundle_id: SMART_SUB_GLOBAL_BUNDLE_ID },
-      update: { smartsubapikey: apiKey },
-      create: { bundle_id: SMART_SUB_GLOBAL_BUNDLE_ID, smartsubapikey: apiKey },
-    });
-
-    return json({ success: true as const });
+  if (settings.smartIntegration && !settings.apiKey) {
+    return json<SaveResult>({ success: false, apiKeyError: API_KEY_REQUIRED }, { status: 400 });
   }
 
-  const smartIntegration      = formData.get("smartIntegration")      === "true";
-  const enableVolumeDiscounts = formData.get("enableVolumeDiscounts") === "true";
-
-  // Fetch the shop record
-  let shopRecord = await db.shop.findUnique({
-    where: { shopDomain: session.shop },
-  });
-
-  if (!shopRecord) {
-    shopRecord = await db.shop.create({
-      data: {
-        shopDomain: session.shop,
-        planName:   "free",
-      },
-    });
+  try {
+    await saveSmartSubscriptionSettings(session.shop, settings);
+  } catch (err) {
+    console.error("[Settings] General save failed:", err);
+    return json<SaveResult>(
+      { success: false, error: "Settings could not be saved. Please try again." },
+      { status: 500 },
+    );
   }
-
-  // Integration settings save karo
-  await db.shopSetting.upsert({
-    where: {
-      shopId_widgetType: {
-        shopId:     shopRecord.id,
-        widgetType: "integration",
-      },
-    },
-    update: {
-      smartIntegration,
-      enableVolumeDiscounts,
-    },
-    create: {
-      shopId:               shopRecord.id,
-      widgetType:           "integration",
-      smartIntegration,
-      enableVolumeDiscounts,
-    },
-  });
-
-  return json({ success: true as const });
+  return json<SaveResult>({ success: true });
 };
 
 // ─── COMPONENT ────────────────────────────────────────────────────────────────
 
 export default function Settings() {
-  const { smartIntegration: initSmart, enableVolumeDiscounts: initVolume, smartSubApiKey: initSmartSubApiKey } =
-    useLoaderData<typeof loader>();
-
-  const actionData  = useActionData<typeof action>();
-  const submit      = useSubmit();
-  const navigation  = useNavigation();
-  const isSaving    = navigation.state === "submitting";
-  const apiKeyFetcher = useFetcher<typeof action>();
-  const isSavingApiKey = apiKeyFetcher.state === "submitting";
+  const saved = useLoaderData<typeof loader>();
+  const fetcher = useFetcher<SaveResult>();
+  const isSaving = fetcher.state !== "idle";
 
   const [selectedSetting,     setSelectedSetting]     = useState<SelectedSetting>("subscriptions");
-  const [smartIntegration,    setSmartIntegration]    = useState(initSmart);
-  const [enableVolumeDiscounts, setEnableVolumeDiscounts] = useState(initVolume);
-  const [toastActive,         setToastActive]         = useState(false);
-  const [smartSubApiKey,      setSmartSubApiKey]      = useState(initSmartSubApiKey);
+  const [smartIntegration,    setSmartIntegration]    = useState(saved.smartIntegration);
+  const [enableVolumeDiscounts, setEnableVolumeDiscounts] = useState(saved.enableVolumeDiscounts);
+  const [smartSubApiKey,      setSmartSubApiKey]      = useState(saved.apiKey);
   const [apiKeyError,         setApiKeyError]         = useState<string | undefined>();
-  const [apiKeyToastActive,   setApiKeyToastActive]   = useState(false);
   const [showApiKey,          setShowApiKey]          = useState(false);
+  const [toast,               setToast]               = useState<{ message: string; error?: boolean } | null>(null);
 
   useEffect(() => {
-    if (!apiKeyFetcher.data) return;
-    if (apiKeyFetcher.data.success) {
-      setApiKeyToastActive(true);
-    } else if (apiKeyFetcher.data.error) {
-      setApiKeyError(apiKeyFetcher.data.error);
-    }
-  }, [apiKeyFetcher.data]);
-
-  const handleSaveApiKey = () => {
-    if (smartIntegration && smartSubApiKey.trim() === "") {
-      setApiKeyError("API key is required when this integration is enabled.");
-      return;
-    }
-    setApiKeyError(undefined);
-
-    const fd = new FormData();
-    fd.append("intent",          "saveApiKey");
-    fd.append("smartIntegration", String(smartIntegration));
-    fd.append("smartSubApiKey",   smartSubApiKey);
-    apiKeyFetcher.submit(fd, { method: "post" });
-  };
+    const result = fetcher.data;
+    if (!result) return;
+    if (result.success) setToast({ message: "Settings saved" });
+    else if (result.apiKeyError) setApiKeyError(result.apiKeyError);
+    else setToast({ message: result.error ?? "Settings could not be saved. Please try again.", error: true });
+  }, [fetcher.data]);
 
   const titleName = selectedSetting === "subscriptions" ? "Subscriptions" : "Integrations";
 
   const handleSave = () => {
-    alert();
-    return;
-    const fd = new FormData();
-    fd.append("smartIntegration",      String(smartIntegration));
-    fd.append("enableVolumeDiscounts", String(enableVolumeDiscounts));
-    submit(fd, { method: "post" });
-    setToastActive(true);
+    if (smartIntegration && !smartSubApiKey.trim()) {
+      setApiKeyError(API_KEY_REQUIRED);
+      return;
+    }
+    setApiKeyError(undefined);
+    fetcher.submit(
+      {
+        smartIntegration: String(smartIntegration),
+        enableVolumeDiscounts: String(enableVolumeDiscounts),
+        smartSubApiKey,
+      },
+      { method: "post" },
+    );
   };
 
   return (
     <Frame>
-      {toastActive && actionData?.success && (
-        <Toast
-          content="Settings saved successfully!"
-          onDismiss={() => setToastActive(false)}
-        />
-      )}
-
-      {apiKeyToastActive && (
-        <Toast
-          content="API key saved successfully!"
-          onDismiss={() => setApiKeyToastActive(false)}
-        />
+      {toast && (
+        <Toast content={toast.message} error={toast.error} onDismiss={() => setToast(null)} />
       )}
 
       <Page
         title={titleName}
         backAction={{ content: "Settings", url: "/app/settings" }}
-        primaryAction={{
-          content: "Save",
-          loading: isSaving,
-          onAction: handleSave,
-        }}
+        primaryAction={
+          selectedSetting === "subscriptions"
+            ? { content: "Save", loading: isSaving, onAction: handleSave }
+            : undefined
+        }
       >
         <Layout>
 
@@ -326,9 +225,6 @@ export default function Settings() {
                             />
                           }
                         />
-                        <InlineStack align="start">
-                          <Button onClick={handleSaveApiKey} loading={isSavingApiKey}>Save</Button>
-                        </InlineStack>
                       </BlockStack>
                     )}
                     {smartIntegration && (

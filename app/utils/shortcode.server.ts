@@ -8,10 +8,9 @@ import { MAX_SHORTCODE_PRODUCTS, savedProductIds } from "./shortcodeProducts";
 // Bundle types that support the "Bundle shortcode" feature.
 export const SHORTCODE_BUNDLE_TYPES = ["QUANTITY_BREAKS", "VOLUME_DISCOUNT"];
 
-// TEMP (testing only): also accept "advanced" from the ShopPlan DB table, so the
-// feature can be tested without a real Shopify subscription.
-// Set to false (or delete the DB branch below) before release.
-const ALLOW_DB_PLAN_FOR_TESTING = true;
+// While developing, also accept "advanced" from the ShopPlan table, so the feature
+// can be tested without a real Shopify subscription. Always off on the live app.
+const ALLOW_DB_PLAN_FOR_TESTING = process.env.NODE_ENV !== "production";
 
 /** Shortcode is Advanced-plan only. `activePlan` comes from checkAppAccess() (Shopify billing). */
 export async function canUseShortcode(activePlan: string | null, shop: string) {
