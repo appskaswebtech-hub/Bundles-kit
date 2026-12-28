@@ -165,7 +165,7 @@ html += '<div class="bdlrkit-classic-bundle__total">' + totalLine + '</div>';
 
     // The server decides: only the Advanced plan can hide it.
     if (bundle.showBranding) {
-      html += '<div class="bdlrkit-classic-bundle__branding">Powered by BundleKit</div>';
+      html += '<div class="bdlrkit-classic-bundle__branding">Powered by Bundle kit &amp; Quantity Breaks</div>';
     }
 
     applyColors(root, bundle.customColors);

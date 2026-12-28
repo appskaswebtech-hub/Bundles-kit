@@ -31,7 +31,7 @@ export async function getWidgetColors(shopDomain: string, bundleType: string): P
   return saved;
 }
 
-/** Whether a bundle type's widget shows "Powered by BundleKit". Only the Advanced plan can remove it. */
+/** Whether a bundle type's widget shows "Powered by Bundle kit & Quantity Breaks". Only the Advanced plan can remove it. */
 export async function showsBranding(shopDomain: string, bundleType: string) {
   const page = Object.values(COLOR_PAGES).find((p) => p.bundleType === bundleType);
   return page ? shouldShowBranding(shopDomain, page.widgetType) : false;

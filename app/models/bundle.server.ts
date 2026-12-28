@@ -247,7 +247,7 @@ export async function getShopColors(shopDomain: string, widgetType: string) {
 }
 
 /**
- * "Powered by BundleKit" under the store widget. Only the Advanced plan can
+ * "Powered by Bundle kit & Quantity Breaks" under the store widget. Only the Advanced plan can
  * hide it, so a setting saved before a downgrade has no effect.
  */
 export async function shouldShowBranding(shopDomain: string, widgetType: string) {

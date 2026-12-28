@@ -158,14 +158,14 @@ function ColorSettings() {
                 {!isAdvanced && (
                   <Banner tone="warning">
                     <Text as="p" variant="bodyMd">
-                      Remove &quot;Powered by BundleKit&quot; branding by upgrading to Advanced or
+                      Remove &quot;Powered by Bundle kit &amp; Quantity Breaks&quot; branding by upgrading to Advanced or
                       emailing <strong>apps.kaswebtech@gmail.com</strong>.
                     </Text>
                   </Banner>
                 )}
                 <div className="qb-locked-soft" style={{ opacity: isAdvanced ? 1 : 0.5 }}>
                   <Checkbox
-                    label="Remove 'Powered by BundleKit' branding"
+                    label="Remove 'Powered by Bundle kit & Quantity Breaks' branding"
                     helpText="Hide the BundleKit branding text from your widget."
                     checked={brandingRemoved}
                     disabled={!isAdvanced}

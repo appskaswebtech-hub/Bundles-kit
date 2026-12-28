@@ -419,7 +419,7 @@ function ColorInput({
 //       {/* Branding */}
 //       {!form.brandingRemoved && (
 //         <div style={{ textAlign: "center", fontSize: "10px", color: "#d1d5db", padding: "6px 0 10px" }}>
-//           Powered by BundleKit
+//           Powered by Bundle kit & Quantity Breaks
 //         </div>
 //       )}
 //     </div>
@@ -524,7 +524,7 @@ function LivePreview({ form }: { form: SettingsForm }) {
             padding: "6px 0 12px",
           }}
         >
-          Powered by BundleKit
+          Powered by Bundle kit &amp; Quantity Breaks
         </div>
       )}
     </div>
@@ -854,7 +854,7 @@ const ICONS = {
                       {!isAdvanced && (
                         <Banner tone="warning">
                           <Text as="p" variant="bodyMd">
-                            Remove "Powered by BundleKit" branding by upgrading
+                            Remove "Powered by Bundle kit &amp; Quantity Breaks" branding by upgrading
                             to Advanced or emailing{" "}
                             <strong>apps.kaswebtech@gmail.com</strong>.
                           </Text>
@@ -863,7 +863,7 @@ const ICONS = {
 
                       <div className="qb-locked-soft" style={{ opacity: isAdvanced ? 1 : 0.5 }}>
                         <Checkbox
-                          label="Remove 'Powered by BundleKit' branding"
+                          label="Remove 'Powered by Bundle kit & Quantity Breaks' branding"
                           checked={isAdvanced ? form.brandingRemoved : false}
                           disabled={!isAdvanced}
                           onChange={(val) =>

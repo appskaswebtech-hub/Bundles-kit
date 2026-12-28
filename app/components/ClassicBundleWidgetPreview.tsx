@@ -22,7 +22,7 @@ interface ClassicBundleWidgetPreviewProps {
   currency: ShopCurrency;
   /** Colors from Settings; the widget's own look without them. */
   colors?: WidgetColors | null;
-  /** The "Powered by BundleKit" line. */
+  /** The "Powered by Bundle kit & Quantity Breaks" line. */
   showBranding?: boolean;
 }
 
@@ -90,7 +90,7 @@ export function ClassicBundleWidgetPreview({
           </p>
           <div className="cp-cart" aria-hidden="true">{ctaButtonText || "Add to cart"}</div>
           {textUnderCta && <p className="cp-note">{textUnderCta}</p>}
-          {showBranding && <p className="cp-branding">Powered by BundleKit</p>}
+          {showBranding && <p className="cp-branding">Powered by Bundle kit &amp; Quantity Breaks</p>}
         </div>
       )}
     </div>

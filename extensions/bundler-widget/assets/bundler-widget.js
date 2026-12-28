@@ -724,7 +724,7 @@
   function addBranding(root) {
     var el = document.createElement('div');
     el.className = 'bdlrkit-bundler-qb__branding';
-    el.textContent = 'Powered by BundleKit';
+    el.textContent = 'Powered by Bundle kit & Quantity Breaks';
     root.appendChild(el);
   }
 

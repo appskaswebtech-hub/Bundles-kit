@@ -28,7 +28,7 @@ interface MixMatchWidgetPreviewProps {
   currency: ShopCurrency;
   /** Colors from Settings; the widget's own look without them. */
   colors?: WidgetColors | null;
-  /** The "Powered by BundleKit" line. */
+  /** The "Powered by Bundle kit & Quantity Breaks" line. */
   showBranding?: boolean;
   /** Show a finished bundle, with its discount. */
   complete?: boolean;
@@ -141,7 +141,7 @@ export function MixMatchWidgetPreview({
           {ctaButtonText || "Add bundle to cart"}
         </div>
         {textUnderCta && <p className="mp-muted">{textUnderCta}</p>}
-        {showBranding && <p className="mp-branding">Powered by BundleKit</p>}
+        {showBranding && <p className="mp-branding">Powered by Bundle kit &amp; Quantity Breaks</p>}
       </div>
     </div>
   );

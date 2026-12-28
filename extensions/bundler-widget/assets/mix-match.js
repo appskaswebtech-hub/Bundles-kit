@@ -226,7 +226,7 @@
       '<div class="bdlrkit-mm__error" role="alert" hidden></div>' +
       (mm.textUnderCta ? '<div class="bdlrkit-mm__note">' + escapeHtml(mm.textUnderCta) + '</div>' : '') +
       // The server decides: only the Advanced plan can hide it.
-      (bundle.showBranding ? '<div class="bdlrkit-mm__branding">Powered by BundleKit</div>' : '');
+      (bundle.showBranding ? '<div class="bdlrkit-mm__branding">Powered by Bundle kit &amp; Quantity Breaks</div>' : '');
 
     var tiersEl = root.querySelector('.bdlrkit-mm__tiers');
     var barEl = root.querySelector('.bdlrkit-mm__progress-bar');
