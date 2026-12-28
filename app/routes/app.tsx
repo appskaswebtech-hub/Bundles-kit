@@ -7,6 +7,7 @@ import { NavMenu } from "@shopify/app-bridge-react";
 import polarisStyles from "@shopify/polaris/build/esm/styles.css?url";
 import { BlockStack, Text, Button } from "@shopify/polaris";
 
+import { EmailSupport } from "../components/EmailSupport";
 import { authenticate } from "../shopify.server";
 import { checkAppAccess } from "../utils/checkAccess.server";
 import { getShopPlanFromDB } from "../utils/planUtils";
@@ -33,11 +34,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     shop: session.shop,
     hasPlan,
     isAdvanced: dbPlan.key === "advanced",
+    planLabel: dbPlan.label ?? "Free",
   };
 };
 
 export default function App() {
-  const { apiKey, hasPlan, isAdvanced } = useLoaderData<typeof loader>();
+  const { apiKey, shop, hasPlan, isAdvanced, planLabel } = useLoaderData<typeof loader>();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -60,6 +62,7 @@ export default function App() {
       </NavMenu>
 
       <Outlet />
+      <EmailSupport shop={shop} plan={planLabel} />
 
       {showPlanModal && (
         <div
@@ -122,7 +125,7 @@ export default function App() {
               </div>
 
               <Text variant="bodySm" tone="subdued" as="p">
-                Starting at $10.99/month · Cancel anytime
+                Starting at $9.99/month · Cancel anytime
               </Text>
             </BlockStack>
           </div>

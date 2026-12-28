@@ -7,6 +7,10 @@
 (function () {
   'use strict';
 
+  // Every block on the page loads this file; run it once.
+  if (window.__bundleKitClassicLoaded) return;
+  window.__bundleKitClassicLoaded = true;
+
   console.log('[ClassicBundle] Widget script loaded');
 
   // The store's money format, as a sample amount rendered by Liquid's
@@ -72,6 +76,24 @@
       .replace(/\{\{discounted_price\}\}/g, discounted)
       .replace(/\{original_price\}/g, original)
       .replace(/\{discounted_price\}/g, discounted);
+  }
+
+  // Colors chosen in the app (Settings). Without them the stylesheet's own colors are used.
+  function applyColors(root, colors) {
+    if (!colors) return;
+    var set = function (name, value) { if (value) root.style.setProperty('--bkcb-' + name, value); };
+    set('primary', colors.primary_color);
+    set('on-primary', colors.badge_text);
+    set('bg', colors.selected_bg);
+    set('text', colors.text_color);
+    set('border', colors.border_color);
+    set('original', colors.original_price_color);
+    // In-between shades that stay readable on the chosen background.
+    var mix = function (share) {
+      return 'color-mix(in srgb, ' + colors.text_color + ' ' + share + '%, ' + colors.selected_bg + ')';
+    };
+    set('muted', mix(65));
+    set('note', mix(65));
   }
 
   function renderWidget(root, bundle, currencySymbol) {
@@ -141,6 +163,12 @@ html += '<div class="bdlrkit-classic-bundle__total">' + totalLine + '</div>';
       html += '<div class="bdlrkit-classic-bundle__note">' + cb.textUnderCta + '</div>';
     }
 
+    // The server decides: only the Advanced plan can hide it.
+    if (bundle.showBranding) {
+      html += '<div class="bdlrkit-classic-bundle__branding">Powered by BundleKit</div>';
+    }
+
+    applyColors(root, bundle.customColors);
     root.innerHTML = html;
     root.classList.add('bdlrkit-classic-bundle--loaded');
 
@@ -232,11 +260,55 @@ html += '<div class="bdlrkit-classic-bundle__total">' + totalLine + '</div>';
 
   /* ─── Boot ─────────────────────────────────── */
 
+  /* ─── One widget per product ───────────────── */
+
+  // True when the same widget already shows this product on the page, so a block
+  // added twice in the theme editor appears only once. One inside a hidden part
+  // of the page (e.g. phone-only) doesn't count.
+  function isDuplicate(root) {
+    return Array.prototype.some.call(document.querySelectorAll('.bdlrkit-classic-bundle'), function (other) {
+      if (other === root || !other.dataset.bundlerInit) return false;
+      if (other.dataset.productId !== root.dataset.productId) return false;
+      for (var el = other.parentElement; el; el = el.parentElement) {
+        if (getComputedStyle(el).display === 'none') return false;
+      }
+      return true;
+    });
+  }
+
+  // Hidden for customers; in the theme editor the merchant sees why.
+  function hideDuplicate(root) {
+    if (window.Shopify && window.Shopify.designMode) {
+      root.textContent = 'This widget is already on this page, so it is shown only once. You can remove this block.';
+      root.style.cssText += ';padding:12px;border:1px dashed #8c9196;border-radius:8px;font-size:13px;';
+    } else {
+      root.style.display = 'none';
+    }
+    root.dataset.bundlerDuplicate = 'true';
+  }
+
+  // True when this block should be started now.
+  function claim(root) {
+    if (root.dataset.bundlerInit) return false;
+    if (isDuplicate(root)) {
+      if (!root.dataset.bundlerDuplicate) hideDuplicate(root);
+      return false;
+    }
+    if (root.dataset.bundlerDuplicate) {
+      // The other one was removed in the theme editor.
+      delete root.dataset.bundlerDuplicate;
+      ['display', 'padding', 'border', 'border-radius', 'font-size'].forEach(function (name) {
+        root.style.removeProperty(name);
+      });
+    }
+    root.dataset.bundlerInit = 'true';
+    return true;
+  }
+
   function boot() {
     var roots = document.querySelectorAll('.bdlrkit-classic-bundle');
     roots.forEach(function (root) {
-      if (root.dataset.bundlerInit) return;
-      root.dataset.bundlerInit = 'true';
+      if (!claim(root)) return;
       initWidget(root);
     });
   }

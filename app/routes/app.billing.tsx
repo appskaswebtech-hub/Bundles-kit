@@ -9,6 +9,7 @@ import {
   ChannelsIcon,
   CreditCardIcon,
   StoreIcon,
+  EmailIcon,
 } from "@shopify/polaris-icons";
 import {
   useLoaderData,
@@ -21,8 +22,10 @@ import { useState, useEffect } from "react";
 import { Page, BlockStack, Text, InlineStack, Icon } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 import { PLANS, PLAN_KEYS } from "../config/plans";
+import { SUPPORT_EMAIL, supportMailto } from "../utils/support";
 
 interface LoaderData {
+  shop: string;
   currentPlan: string | null;
   activeBundles: number;
 }
@@ -55,7 +58,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const activeBundles = await db.bundle.count({
     where: { shop: session.shop, status: "ACTIVE" },
   });
-  return json<LoaderData>({ currentPlan: plan?.key ?? null, activeBundles });
+  return json<LoaderData>({ shop: session.shop, currentPlan: plan?.key ?? null, activeBundles });
 };
 
 
@@ -577,6 +580,22 @@ const css = `
   background: #fff;
   box-shadow: 0 2px 12px rgba(91, 43, 224, 0.06);
 }
+.pricing__support {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  max-width: 1220px;
+  margin: 16px auto 0;
+  padding: 22px 28px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 2px 12px rgba(91, 43, 224, 0.06);
+}
+.pricing__support-info { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.pricing__support-info .trust__desc { overflow-wrap: anywhere; user-select: text; }
+.pricing__support .plan__btn { width: auto; padding-inline: 28px; text-decoration: none; }
 .trust {
   display: flex;
   align-items: center;
@@ -682,27 +701,29 @@ const PLANS_UI = [
   "Live price updates on the product page",
   "Widget colour and text customization",
   "Display bundles on selected products",
+  "Email support",
 ],
   },
   {
     key: "pro",
     label: "Pro",
-    price: "4.99",
+    price: "9.99",
     icon: <CrownSvg />,
     popular: false,
     features: [
-  "Create as many bundles as you need",
+  `Up to ${PLANS.pro.bundleLimit} active bundles`,
   "Classic & standalone product bundles",
   "Show bundles on selected product pages",
   "Smart Subscriptions integration",
   "Bulk actions to activate, pause, delete",
   "Direct checkout redirection",
+  "Email support",
 ],
   },
   {
     key: "advanced",
     label: "Advanced",
-    price: "8.99",
+    price: "10.99",
     icon: <GemSvg />,
     popular: true,
     features: [
@@ -713,6 +734,7 @@ const PLANS_UI = [
   "Bundle order rate for your store",
   "Top-performing bundles at a glance",
   "Full control over discount combinations",
+  "Email support",
   "Priority support from our team",
 ],
   },
@@ -725,7 +747,7 @@ const TRUST = [
 ];
 
 export default function BillingPage() {
-  const { currentPlan, activeBundles } = useLoaderData<LoaderData>();
+  const { shop, currentPlan, activeBundles } = useLoaderData<LoaderData>();
   const actionData = useActionData<{
     error?: string;
     confirmationUrl?: string;
@@ -891,6 +913,28 @@ export default function BillingPage() {
               </div>
             </div>
           ))}
+        </div>
+
+        <div className="pricing__support">
+          <div className="pricing__support-info">
+            <span className="trust__icon">
+              <Icon source={EmailIcon} />
+            </span>
+            <div>
+              <span className="trust__title">Need help? Email us</span>
+              <div className="trust__desc">
+                Included in every plan: {SUPPORT_EMAIL}
+              </div>
+            </div>
+          </div>
+          <a
+            className="plan__btn"
+            href={supportMailto(shop, PLANS[(currentPlan ?? "free") as keyof typeof PLANS]?.label ?? "Free")}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Email support
+          </a>
         </div>
       </div>
     </Page>

@@ -39,7 +39,7 @@ import { atLeastOne, cleanDecimal, cleanWhole, discountError } from "../utils/nu
 import { formatMoney } from "../utils/currency";
 import { getShopCurrency } from "../utils/shopCurrency.server";
 import { useThemeWidget } from "../utils/themeWidget";
-import { EditorFold, EditorIcon, EDITOR_ICONS, editorCss } from "../components/BundleEditorUI";
+import { EditorFold, EditorIcon, EDITOR_ICONS, StatusCard, editorCss } from "../components/BundleEditorUI";
 import { HelpTip } from "../components/HelpTip";
 import { StandaloneBundlePreview } from "../components/StandaloneBundlePreview";
 import { useAppBridge } from "@shopify/app-bridge-react";
@@ -392,11 +392,6 @@ export default function StandaloneBundleEdit() {
     { label: "$ for the whole bundle", value: "FIXED_PRICE" },
   ];
 
-  const statusOptions = [
-    { label: "Active", value: "ACTIVE" },
-    { label: "Paused", value: "PAUSED" },
-  ];
-
   const savings = subtotal - final;
   // Refused on the last save; the message goes away once they are removed.
   const bundlesInside = items.filter((i) => actionData?.bundleProductIds?.includes(i.productId));
@@ -601,25 +596,15 @@ export default function StandaloneBundleEdit() {
                 autoComplete="off"
               />
             </EditorFold>
-
-            <EditorFold
-              id="status"
-              icon={EDITOR_ICONS.eye}
-              title="Status"
-              summary={status === "ACTIVE" ? "Active, customers can buy it" : "Paused, not shown in your store"}
-              help="Pause the bundle to take its product out of your store. Nothing is deleted."
-            >
-              <Select
-                label="Bundle status"
-                options={statusOptions}
-                value={status}
-                onChange={setStatus}
-              />
-            </EditorFold>
           </div>
         </BlockStack>
 
         <div className="be-side">
+          <StatusCard
+            status={status}
+            savedStatus={isNew ? undefined : bundle.status}
+            onChange={setStatus}
+          />
           <StandaloneBundlePreview
             title={title}
             items={items}

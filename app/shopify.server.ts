@@ -24,10 +24,10 @@ const shopify = shopifyApp({
 
   billing: {
     "Pro Plan": {
-      lineItems: [{ amount: 10.99, currencyCode: "USD", interval: BillingInterval.Every30Days }],
+      lineItems: [{ amount: 9.99, currencyCode: "USD", interval: BillingInterval.Every30Days }],
     },
     "Advanced Plan": {
-      lineItems: [{ amount: 17.99, currencyCode: "USD", interval: BillingInterval.Every30Days }],
+      lineItems: [{ amount: 10.99, currencyCode: "USD", interval: BillingInterval.Every30Days }],
       trialDays: 7,
     },
   },

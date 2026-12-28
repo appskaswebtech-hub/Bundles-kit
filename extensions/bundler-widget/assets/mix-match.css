@@ -1,6 +1,10 @@
 .bdlrkit-mm {
   --bkmm-primary: #1f8f4e;
-  --bkmm-primary-hover: #197a42;
+  --bkmm-on-primary: #fff;
+  --bkmm-bg: #fff;
+  --bkmm-soft: #fafafa;
+  --bkmm-track: #eee;
+  --bkmm-note: #8c9196;
   --bkmm-text: #1a1a1a;
   --bkmm-muted: #6b7177;
   --bkmm-border: #e1e3e5;
@@ -8,7 +12,7 @@
   border: 1px solid var(--bkmm-border);
   border-radius: 12px;
   padding: 24px 16px;
-  background: #fff;
+  background: var(--bkmm-bg);
   color: var(--bkmm-text);
   max-width: 720px;
   margin-left: auto;
@@ -87,13 +91,13 @@
 
 .bdlrkit-mm__tier--active {
   background: var(--bkmm-primary);
-  color: #fff;
+  color: var(--bkmm-on-primary);
 }
 
 /* ─── Progress ─── */
 .bdlrkit-mm__progress {
   height: 6px;
-  background: #eee;
+  background: var(--bkmm-track);
   border-radius: 3px;
   overflow: hidden;
   margin-bottom: 8px;
@@ -126,7 +130,7 @@
   height: 56px;
   border-radius: 8px;
   border: 2px dashed var(--bkmm-border);
-  background: #fafafa;
+  background: var(--bkmm-soft);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -136,7 +140,7 @@
 
 .bdlrkit-mm__slot--filled {
   border: 2px solid var(--bkmm-primary);
-  background: #fff;
+  background: var(--bkmm-bg);
 }
 
 .bdlrkit-mm__slot img {
@@ -231,7 +235,7 @@
   border: 1px solid var(--bkmm-border);
   border-radius: 6px;
   margin-bottom: 8px;
-  background: #fff;
+  background: var(--bkmm-bg);
   color: var(--bkmm-text);
 }
 
@@ -244,7 +248,7 @@
   padding: 8px;
   border-radius: 999px;
   border: 1px solid var(--bkmm-primary);
-  background: #fff;
+  background: var(--bkmm-bg);
   color: var(--bkmm-primary);
   font-size: 13px;
   font-weight: 600;
@@ -253,7 +257,7 @@
 
 .bdlrkit-mm__add--added {
   background: var(--bkmm-primary);
-  color: #fff;
+  color: var(--bkmm-on-primary);
 }
 
 .bdlrkit-mm__add:disabled {
@@ -275,7 +279,7 @@
   padding: 6px 0;
   border: none;
   background: var(--bkmm-primary);
-  color: #fff;
+  color: var(--bkmm-on-primary);
   font-size: 16px;
   font-weight: 700;
   cursor: pointer;
@@ -311,7 +315,7 @@
   width: 100%;
   padding: 14px 16px;
   background: var(--bkmm-primary);
-  color: #fff;
+  color: var(--bkmm-on-primary);
   border: none;
   border-radius: 999px;
   font-size: 15px;
@@ -320,7 +324,7 @@
 }
 
 .bdlrkit-mm__cta:hover:not(:disabled) {
-  background: var(--bkmm-primary-hover);
+  filter: brightness(0.87);
 }
 
 .bdlrkit-mm__cta:disabled {
@@ -336,7 +340,7 @@
 
 .bdlrkit-mm__note {
   font-size: 12px;
-  color: #8c9196;
+  color: var(--bkmm-note);
   margin-top: 10px;
 }
 
@@ -349,4 +353,12 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
   }
+}
+
+.bdlrkit-mm__branding {
+  padding: 8px 0 2px;
+  color: var(--bkmm-muted);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
 }

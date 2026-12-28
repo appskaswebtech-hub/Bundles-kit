@@ -47,7 +47,7 @@ import { discountValueField } from "../utils/discountField";
 import { firstQuantityBreakError, lastQuantity, offersError, productsError, quantityBreakError, quantityRangeError, repeatedQuantityError } from "../utils/quantityRange";
 import { atLeastOne, cleanDecimal, cleanWhole, discountError } from "../utils/numberField";
 import { getShopCurrency } from "../utils/shopCurrency.server";
-import { EDITOR_ICONS, EditorFold, EditorIcon, editorCss } from "../components/BundleEditorUI";
+import { EDITOR_ICONS, EditorFold, EditorIcon, StatusCard, editorCss } from "../components/BundleEditorUI";
 import { WidgetPreviewVolume } from "../components/WidgetPreviewVolume";
 import { syncBundleConfigToDiscount } from "../utils/syncDiscount.server";
 import { checkAppAccess } from "../utils/checkAccess.server";
@@ -497,11 +497,6 @@ const removeProduct = (id: string) => {
     { label: "Quantity range", value: "QUANTITY_RANGE" },
   ];
 
-  const statusOptions = [
-    { label: "Active", value: "ACTIVE" },
-    { label: "Paused", value: "PAUSED" },
-  ];
-
   const showWidgetOptions = [
     { label: "Show", value: "true" },
     { label: "Hide", value: "false" },
@@ -801,20 +796,13 @@ const removeProduct = (id: string) => {
             <EditorFold
               id="display"
               icon={EDITOR_ICONS.eye}
-              help="Paused bundles give no discount and are not shown in your store. If more than one bundle is for the same product, the lowest priority number comes first."
-              title="Status and display"
-              summary={`${status === "ACTIVE" ? "Active" : "Paused"}, ${
-                showWidget ? "shown on product pages" : "hidden on product pages"
+              help="If more than one bundle is for the same product, the lowest priority number comes first."
+              title="Display"
+              summary={`${
+                showWidget ? "Shown on product pages" : "Hidden on product pages"
               }, priority ${prioritySequence || 1}`}
             >
-              <div className="be-three">
-                <Select
-                  label="Bundle status"
-                  options={statusOptions}
-                  value={status}
-                  onChange={setStatus}
-                  helpText="Pause it to stop applying discounts."
-                />
+              <div className="be-two">
                 <Select
                   label="Widget on product pages"
                   options={showWidgetOptions}
@@ -921,6 +909,12 @@ const removeProduct = (id: string) => {
         </BlockStack>
 
         <div className="be-side">
+          <StatusCard
+            status={status}
+            savedStatus={isNew ? undefined : bundle.status}
+            widgetHidden={!showWidget}
+            onChange={setStatus}
+          />
           <WidgetPreviewVolume
             title={title}
             product={pricedProduct}

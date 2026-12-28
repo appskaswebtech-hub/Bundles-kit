@@ -28,11 +28,12 @@ import { createThenSave, newBundleDraft, rejectBundleName } from "../utils/newBu
 import { calcBundleTotal } from "../utils/bundlePricing";
 import { formatMoney } from "../utils/currency";
 import { getShopCurrency } from "../utils/shopCurrency.server";
+import { getWidgetColors } from "../utils/widgetColors.server";
 import { atLeastOne, cleanDecimal, cleanWhole, discountError, missingDiscountError } from "../utils/numberField";
 import { HelpTip } from "../components/HelpTip";
 import { AddToThemeCard } from "../components/AddToThemeCard";
 import { useAppBridge } from "@shopify/app-bridge-react";
-import { EDITOR_ICONS, EditorFold, EditorIcon, editorCss } from "../components/BundleEditorUI";
+import { EDITOR_ICONS, EditorFold, EditorIcon, StatusCard, editorCss } from "../components/BundleEditorUI";
 import { ClassicBundleWidgetPreview } from "../components/ClassicBundleWidgetPreview";
 import { syncBundleConfigToDiscount, deleteShopifyDiscount } from "../utils/syncDiscount.server";
 import { hasEnoughBundleProducts, MIN_BUNDLE_PRODUCTS_MESSAGE } from "../utils/bundleValidation";
@@ -111,7 +112,9 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
 
   const shopCurrency = await getShopCurrency(admin, shop);
 
-  return json({ bundle, itemsData, shop, shopCurrency });
+  const widgetColors = await getWidgetColors(shop, bundle.bundleType);
+
+  return json({ bundle, itemsData, shop, shopCurrency, widgetColors });
 };
 
 // ──────────────────────────────────────────────
@@ -242,7 +245,7 @@ export const action = (args: ActionFunctionArgs) =>
 // COMPONENT
 // ──────────────────────────────────────────────
 export default function ClassicBundleEdit() {
-  const { bundle, itemsData, shopCurrency } = useLoaderData<typeof loader>();
+  const { bundle, itemsData, shopCurrency, widgetColors } = useLoaderData<typeof loader>();
   const actionData = useActionData<{
     success?: boolean;
     error?: string;
@@ -396,11 +399,6 @@ export default function ClassicBundleEdit() {
     { label: "% off the total", value: "PERCENTAGE" },
     { label: "$ off the total", value: "FIXED_AMOUNT" },
     { label: "$ for the whole bundle", value: "FIXED_PRICE" },
-  ];
-
-  const statusOptions = [
-    { label: "Active", value: "ACTIVE" },
-    { label: "Paused", value: "PAUSED" },
   ];
 
   const showWidgetOptions = [
@@ -619,20 +617,13 @@ export default function ClassicBundleEdit() {
             <EditorFold
               id="display"
               icon={EDITOR_ICONS.eye}
-              help="Paused bundles give no discount and are not shown in your store. If more than one bundle is for the same product, the lowest priority number comes first."
-              title="Status and display"
-              summary={`${status === "ACTIVE" ? "Active" : "Paused"}, ${
-                showWidget ? "shown on product pages" : "hidden on product pages"
+              help="If more than one bundle is for the same product, the lowest priority number comes first."
+              title="Display"
+              summary={`${
+                showWidget ? "Shown on product pages" : "Hidden on product pages"
               }, priority ${prioritySequence || 1}`}
             >
-              <div className="be-three">
-                <Select
-                  label="Bundle status"
-                  options={statusOptions}
-                  value={status}
-                  onChange={setStatus}
-                  helpText="Pause it to stop applying discounts."
-                />
+              <div className="be-two">
                 <Select
                   label="Widget on product pages"
                   options={showWidgetOptions}
@@ -655,6 +646,12 @@ export default function ClassicBundleEdit() {
         </BlockStack>
 
         <div className="be-side">
+          <StatusCard
+            status={status}
+            savedStatus={isNew ? undefined : bundle.status}
+            widgetHidden={!showWidget}
+            onChange={setStatus}
+          />
           <ClassicBundleWidgetPreview
             title={title}
             description={description}
@@ -664,6 +661,7 @@ export default function ClassicBundleEdit() {
             ctaButtonText={ctaButtonText}
             textUnderCta={textUnderCta}
             currency={shopCurrency}
+            colors={widgetColors}
           />
           {!isNew && <AddToThemeCard bundleType={bundle.bundleType} />}
         </div>

@@ -101,6 +101,62 @@ export function EditorFold({
   );
 }
 
+const STATUS_CHOICES = [
+  { value: "ACTIVE", label: "Active" },
+  { value: "PAUSED", label: "Paused" },
+];
+
+/** Active / Paused switch at the top of the side column. Applied on save. */
+export function StatusCard({
+  status,
+  savedStatus,
+  widgetHidden = false,
+  onChange,
+}: {
+  status: string;
+  /** Status in the database; leave out for a bundle that isn't saved yet. */
+  savedStatus?: string;
+  /** The merchant hid the widget on product pages. */
+  widgetHidden?: boolean;
+  onChange: (status: string) => void;
+}) {
+  const active = status === "ACTIVE";
+  const changed = savedStatus !== undefined && active !== (savedStatus === "ACTIVE");
+  return (
+    <div className="be-card be-card--pad">
+      <fieldset className="be-status">
+        <legend>Status</legend>
+        <div className="be-status__choices">
+          {STATUS_CHOICES.map((choice) => (
+            <label key={choice.value} className={`be-status__choice be-status__choice--${choice.value.toLowerCase()}`}>
+              <input
+                type="radio"
+                name="bundle-status"
+                value={choice.value}
+                checked={status === choice.value}
+                onChange={() => onChange(choice.value)}
+              />
+              <span>{choice.label}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <div aria-live="polite">
+        <Text as="p" variant="bodySm" tone="subdued">
+          {!active
+            ? "Hidden from customers. No discount is given."
+            : widgetHidden
+              ? "This bundle is on, but its widget is hidden on product pages."
+              : "Customers can see this bundle and get the discount."}
+        </Text>
+        {changed && (
+          <Text as="p" variant="bodySm" fontWeight="semibold">Click Save bundle to apply this.</Text>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export const editorCss = `
 body { background: #f6f6f8 !important; }
 .Polaris-Page { max-width: 1200px !important; padding-bottom: 50px !important; }
@@ -118,6 +174,20 @@ body { background: #f6f6f8 !important; }
 .be-side { position: sticky; top: 16px; display: grid; gap: 16px; }
 .be-card { background: #fff; border: 1px solid #e6e6ea; border-radius: 14px; box-shadow: 0 1px 2px rgba(20, 20, 40, 0.04); }
 .be-card--pad { padding: 20px; }
+.be-status { margin: 0; padding: 0; border: 0; min-width: 0; }
+.be-status legend { padding: 0; font-size: 14px; font-weight: 650; }
+.be-status__choices { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 12px 0 10px; padding: 4px; border-radius: 10px; background: #f1f1f4; }
+.be-status__choice { position: relative; cursor: pointer; }
+.be-status__choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.be-status__choice span { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 8px; border-radius: 8px; font-weight: 600; color: #616161; }
+.be-status__choice span::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #b5b5bd; }
+.be-status__choice:hover span { color: #303030; }
+.be-status__choice input:checked + span { background: #fff; box-shadow: 0 1px 3px rgba(20, 20, 40, 0.14); }
+.be-status__choice--active input:checked + span { color: #0c5132; }
+.be-status__choice--active input:checked + span::before { background: #1f9d57; }
+.be-status__choice--paused input:checked + span { color: #5e4200; }
+.be-status__choice--paused input:checked + span::before { background: #e0a100; }
+.be-status__choice input:focus-visible + span { outline: 2px solid #4b22c9; outline-offset: 1px; }
 .be-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .be-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .be-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }

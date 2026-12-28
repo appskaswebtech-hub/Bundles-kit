@@ -2,6 +2,7 @@ import type { LoaderFunctionArgs } from "@remix-run/node";
 import db from "../db.server";
 import { getShopColors } from "../models/bundle.server";
 import { verifyProxySignature } from "../utils/verifyProxy.server";
+import { getWidgetColors, showsBranding } from "../utils/widgetColors.server";
 import { getShopPlanFromDB } from "../utils/planUtils";
 import { SHORTCODE_BUNDLE_TYPES, getShortcodeProducts, isProductTargeted } from "../utils/shortcode.server";
 import { MIX_MATCH_TYPES, mixMatchInclude, serializeMixMatch } from "../utils/mixMatch.server";
@@ -69,6 +70,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         name: mixMatchBundle.name,
         title: mixMatchBundle.title,
         bundleType: mixMatchBundle.bundleType,
+        customColors: await getWidgetColors(shop, mixMatchBundle.bundleType),
+        showBranding: await showsBranding(shop, mixMatchBundle.bundleType),
         mixMatch,
       },
     });

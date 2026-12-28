@@ -3,6 +3,8 @@ import { json } from "@remix-run/node";
 import db from "../db.server";
 import { getShopColors, shouldShowBranding } from "../models/bundle.server"; // ✅ Import add kiya
 import { verifyProxySignature } from "../utils/verifyProxy.server";
+import { getWidgetColors, showsBranding } from "../utils/widgetColors.server";
+import type { WidgetColors } from "../utils/widgetColors";
 import { isMixMatchType, mixMatchInclude, serializeMixMatch } from "../utils/mixMatch.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -72,6 +74,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     }
   });
 
+  // Classic and mix & match colors and branding from Settings, by bundle type.
+  const bundleColors: Record<string, WidgetColors | null> = {};
+  const bundleBranding: Record<string, boolean> = {};
+  for (const type of new Set(matchingBundles.map((b) => String(b.bundleType)))) {
+    bundleColors[type] = await getWidgetColors(shop, type);
+    bundleBranding[type] = await showsBranding(shop, type);
+  }
+
   // ✅ Colors top level pe, bundle ke andar nahi
   const payload = {
     colors: shopColors,
@@ -81,6 +91,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       name: b.name,
       title: b.title,
       bundleType: b.bundleType,
+      customColors: bundleColors[b.bundleType] ?? null,
+      showBranding: bundleBranding[b.bundleType] ?? false,
       quantityBreaks: b.quantityBreaks.map((qb) => ({
         id: qb.id,
         type: qb.type,
