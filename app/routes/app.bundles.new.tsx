@@ -4,14 +4,16 @@ import { useLoaderData, useNavigate } from "@remix-run/react";
 import { useState, type ReactNode } from "react";
 import { Badge, Button, Card, EmptyState, Page, Text } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
-import { canAddBundle } from "../utils/planUtils";
+import { canAddBundle, getShopPlanFromDB } from "../utils/planUtils";
+import { canCreateType } from "../utils/planFeatures";
 import { getNewBundlePath } from "../utils/bundleRoutes";
 import { EditorIcon, EDITOR_ICONS, editorCss } from "../components/BundleEditorUI";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
   const access = await canAddBundle(session.shop);
-  return json({ access });
+  const { key: plan } = await getShopPlanFromDB(session.shop);
+  return json({ access, plan });
 };
 
 const PHOTOS = "/img/bundle-types";
@@ -139,7 +141,7 @@ const BUNDLE_TYPES: {
 
 export default function BundlesNew() {
   const navigate = useNavigate();
-  const { access } = useLoaderData<typeof loader>();
+  const { access, plan } = useLoaderData<typeof loader>();
   const [selected, setSelected] = useState<string | null>(null);
 
   const handleSelect = (bundleType: string) => {
@@ -161,9 +163,9 @@ export default function BundlesNew() {
             image="https://cdn.shopify.com/s/files/1/0262/4071/2726/files/emptystate-files.png"
           >
             <p>
-              Your current plan allows {access.limit} bundle
+              Your current plan allows {access.limit} active bundle
               {access.limit === 1 ? "" : "s"}, and you already have{" "}
-              {access.current}. Upgrade to create more bundles.
+              {access.current}. Pause a bundle or upgrade to create more.
             </p>
           </EmptyState>
         </Card>
@@ -179,7 +181,9 @@ export default function BundlesNew() {
     >
       <style dangerouslySetInnerHTML={{ __html: editorCss + pageCss }} />
       <div className="bn">
-        {BUNDLE_TYPES.map((bt) => (
+        {BUNDLE_TYPES.map((bt) => {
+          const locked = !canCreateType(plan, bt.type);
+          return (
           <div className="be-card bn-card" key={bt.type}>
             <div
               className="bn-example"
@@ -191,23 +195,39 @@ export default function BundlesNew() {
             <div className="bn-text">
               <div className="bn-name">
                 <h2>{bt.label}</h2>
-                {bt.badge && <Badge tone={bt.badge === "Popular" ? "success" : "info"}>{bt.badge}</Badge>}
+                {locked ? (
+                  <span className="bn-lock"><EditorIcon d={EDITOR_ICONS.lock} />Pro plan</span>
+                ) : (
+                  bt.badge && <Badge tone={bt.badge === "Popular" ? "success" : "info"}>{bt.badge}</Badge>
+                )}
               </div>
               <Text as="p" tone="subdued">{bt.description}</Text>
               <div className="bn-select">
-                <Button
-                  size="large"
-                  fullWidth
-                  loading={selected === bt.type}
-                  accessibilityLabel={`Select ${bt.label}`}
-                  onClick={() => handleSelect(bt.type)}
-                >
-                  Select
-                </Button>
+                {locked ? (
+                  <button
+                    type="button"
+                    className="bn-upgrade"
+                    aria-label={`Upgrade to Pro to use ${bt.label}`}
+                    onClick={() => navigate("/app/billing")}
+                  >
+                    Upgrade to Pro
+                  </button>
+                ) : (
+                  <Button
+                    size="large"
+                    fullWidth
+                    loading={selected === bt.type}
+                    accessibilityLabel={`Select ${bt.label}`}
+                    onClick={() => handleSelect(bt.type)}
+                  >
+                    Select
+                  </Button>
+                )}
               </div>
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
     </Page>
   );
@@ -257,6 +277,11 @@ const pageCss = `
 .bn-name { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .bn-name h2 { margin: 0; color: #1a1a1f; font-size: 18px; line-height: 24px; font-weight: 700; letter-spacing: -0.2px; }
 .bn-select { margin-top: auto; padding-top: 14px; }
+.bn-lock { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 8px; background: #efeafd; color: #4a1fd0; font-size: 12px; line-height: 16px; font-weight: 550; white-space: nowrap; }
+.bn-lock svg { width: 13px; height: 13px; }
+.bn-upgrade { width: 100%; height: 36px; border: 1px solid #c9b9f7; border-radius: 8px; background: #faf8ff; color: #4a1fd0; font: inherit; font-weight: 600; cursor: pointer; }
+.bn-upgrade:hover { background: #f1ebff; }
+.bn-upgrade:focus-visible { outline: 2px solid #4a1fd0; outline-offset: 2px; }
 @media (max-width: 1000px) {
   .bn { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

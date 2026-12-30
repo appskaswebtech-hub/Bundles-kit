@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Text } from "@shopify/polaris";
+import { Badge, Text } from "@shopify/polaris";
 import { HelpTip } from "./HelpTip";
 
 // Look shared by the bundle editor pages.
@@ -25,6 +25,7 @@ export const EDITOR_ICONS = {
   grid: "M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM16.75 13.5V20M13.5 16.75H20",
   bars: "M5 20v-5M12 20V10M19 20V4",
   cart: "M3 4h2.5l2 11h10l2-8H6.2M9 19.5h.01M16 19.5h.01",
+  lock: "M7.5 11h9a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 5 17.5v-4A2.5 2.5 0 0 1 7.5 11zM8 11V8a4 4 0 0 1 8 0v3",
 };
 
 /** Name, short example and icon of each bundle type. */
@@ -97,6 +98,19 @@ export function EditorFold({
       <div id={`be-${id}`} className="be-fold__body" hidden={!open}>
         {children}
       </div>
+    </div>
+  );
+}
+
+/** An option that isn't available in the store yet. */
+export function ComingSoonRow({ title, text }: { title: string; text: string }) {
+  return (
+    <div className="be-soon">
+      <div>
+        <Text as="p" fontWeight="medium">{title}</Text>
+        <Text as="p" tone="subdued">{text}</Text>
+      </div>
+      <Badge tone="info">Coming soon</Badge>
     </div>
   );
 }
@@ -174,6 +188,8 @@ body { background: #f6f6f8 !important; }
 .be-side { position: sticky; top: 16px; display: grid; gap: 16px; }
 .be-card { background: #fff; border: 1px solid #e6e6ea; border-radius: 14px; box-shadow: 0 1px 2px rgba(20, 20, 40, 0.04); }
 .be-card--pad { padding: 20px; }
+.be-soon { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.be-soon .Polaris-Badge { flex: none; }
 .be-status { margin: 0; padding: 0; border: 0; min-width: 0; }
 .be-status legend { padding: 0; font-size: 14px; font-weight: 650; }
 .be-status__choices { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 12px 0 10px; padding: 4px; border-radius: 10px; background: #f1f1f4; }

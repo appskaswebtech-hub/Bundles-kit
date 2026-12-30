@@ -34,6 +34,7 @@ import {
 
 import { authenticate } from "../shopify.server";
 import { RecentBundles } from "../components/RecentBundles";
+import { SalesLocked } from "../components/SalesLocked";
 import { OpenSetupGuideButton, SetupGuide, type SetupState } from "../components/SetupGuide";
 import { getBundlePlans } from "../utils/bundlePlan.server";
 import db from "../db.server";
@@ -41,6 +42,7 @@ import { bundleSummaryCount } from "../utils/bundleSummary";
 import { formatMoney } from "../utils/currency";
 import { getShopCurrency } from "../utils/shopCurrency.server";
 import { getShopPlanFromDB } from "../utils/planUtils";
+import { planIncludes } from "../utils/planFeatures";
 import { getBundleLogoByType } from "../utils/bundleRoutes";
 
 function toNumber(value: unknown): number {
@@ -261,9 +263,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     totalTrend,
     activeTrend,
     pausedTrend,
-    performance,
-    performanceChartData,
-    topBundle,
+    // Sales numbers are an Advanced feature: other plans never receive them.
+    ...(planIncludes(plan.key, "advanced")
+      ? { performance, performanceChartData, topBundle }
+      : { performance: null, performanceChartData: [], topBundle: null }),
     shopCurrency,
     // Advanced is the highest plan, so there is nothing to upgrade to.
     canUpgrade: plan.key !== "advanced",
@@ -948,6 +951,8 @@ h2.Polaris-Text--root.Polaris-Text--headingSm.Polaris-Text--bold {
             gap="400"
             {...({ className: "dashboard-node-084" } as any)}
           >
+            {performance ? (
+            <>
             <Card {...({ className: "dashboard-node-085" } as any)}>
               <BlockStack
                 gap="400"
@@ -1403,6 +1408,11 @@ h2.Polaris-Text--root.Polaris-Text--headingSm.Polaris-Text--bold {
                 </div>
               </BlockStack>
             </Card>
+
+            </>
+            ) : (
+              <SalesLocked />
+            )}
 
             <Card
               padding="400"

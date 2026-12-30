@@ -179,7 +179,8 @@ export async function canAddBundle(shop) {
     // haven't chosen a paid plan — treat them as Free rather than blocking
     // bundle creation entirely.
     const plan  = dbPlan.key ? dbPlan : PLANS.free;
-    const count = await prisma.bundle.count({ where: { shop } });
+    // Paused bundles don't use up the plan.
+    const count = await prisma.bundle.count({ where: { shop, status: "ACTIVE" } });
     const canAdd = plan.bundleLimit === Infinity || count < plan.bundleLimit;
 
     return {

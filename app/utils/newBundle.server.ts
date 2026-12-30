@@ -1,8 +1,9 @@
 import type { ActionFunctionArgs } from "@remix-run/node";
-import { json } from "@remix-run/node";
+import { json, redirect } from "@remix-run/node";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { canAddBundle } from "./planUtils";
+import { canAddBundle, getShopPlanFromDB } from "./planUtils";
+import { canCreateType } from "./planFeatures";
 import { saveBundlePlan } from "./bundlePlan.server";
 import { getBundleEditPath, NEW_BUNDLE_ID } from "./bundleRoutes";
 
@@ -49,6 +50,9 @@ export async function rejectBundleName(shop: string, name: unknown, bundleId: st
  * editors read. The suggested name is one the shop doesn't use.
  */
 export async function newBundleDraft(shop: string, bundleType: string) {
+  // Opened by a link or an old address: the type page shows what the plan includes.
+  if (!canCreateType((await getShopPlanFromDB(shop)).key, bundleType)) throw redirect("/app/bundles/new");
+
   const { name, title } = DEFAULTS[bundleType];
   const used = new Set(
     (await db.bundle.findMany({ where: { shop }, select: { name: true } })).map((b) => normalize(b.name)),
@@ -125,12 +129,22 @@ export async function createThenSave(
   const data = JSON.parse(formData.get("data") as string);
   const bundleType = bundleTypes.find((type) => type === data.bundleType) ?? bundleTypes[0];
 
+  if (!canCreateType((await getShopPlanFromDB(shop)).key, bundleType)) {
+    return json(
+      {
+        success: false,
+        error: "This bundle type is available on the Pro plan. Upgrade your plan to create one.",
+      },
+      { status: 403 },
+    );
+  }
+
   const access = await canAddBundle(shop);
   if (!access.canAdd) {
     return json(
       {
         success: false,
-        error: `You've reached the ${access.planLabel} plan limit of ${access.limit} bundle${access.limit === 1 ? "" : "s"}. Upgrade your plan to create more bundles.`,
+        error: `You've reached the ${access.planLabel} plan limit of ${access.limit} active bundle${access.limit === 1 ? "" : "s"}. Pause a bundle or upgrade your plan to create more.`,
       },
       { status: 403 },
     );

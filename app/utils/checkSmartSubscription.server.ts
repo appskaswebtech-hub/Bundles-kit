@@ -41,6 +41,23 @@ export async function deleteSmartSubscriptionSettings(shop: string) {
   await db.bundleSubscriptionSettings.deleteMany({ where: { bundle_id: shopRowId(shop) } });
 }
 
+export type KeyCheck = "ok" | "invalid" | "unreachable";
+
+/** Asks Smart Subscriptions whether it accepts the key. */
+export async function checkApiKey(apiKey: string): Promise<KeyCheck> {
+  try {
+    const response = await fetch("https://subscription.kaswebtechsolutions.com/api/selling-plans", {
+      headers: { "x-api-key": apiKey },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (response.ok) return "ok";
+    return response.status === 401 || response.status === 403 ? "invalid" : "unreachable";
+  } catch {
+    // Includes a key with characters that can't be sent in a header.
+    return /^[\x21-\x7e]+$/.test(apiKey) ? "unreachable" : "invalid";
+  }
+}
+
 export async function checkSmartSubscriptionInstalled(
   shop: string,
   apiKey?: string

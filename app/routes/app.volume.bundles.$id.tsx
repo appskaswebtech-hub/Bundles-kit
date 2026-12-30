@@ -47,7 +47,7 @@ import { discountValueField } from "../utils/discountField";
 import { firstQuantityBreakError, lastQuantity, offersError, productsError, quantityBreakError, quantityRangeError, repeatedQuantityError } from "../utils/quantityRange";
 import { atLeastOne, cleanDecimal, cleanWhole, discountError } from "../utils/numberField";
 import { getShopCurrency } from "../utils/shopCurrency.server";
-import { EDITOR_ICONS, EditorFold, EditorIcon, StatusCard, editorCss } from "../components/BundleEditorUI";
+import { ComingSoonRow, EDITOR_ICONS, EditorFold, EditorIcon, StatusCard, editorCss } from "../components/BundleEditorUI";
 import { WidgetPreviewVolume } from "../components/WidgetPreviewVolume";
 import { syncBundleConfigToDiscount } from "../utils/syncDiscount.server";
 import { checkAppAccess } from "../utils/checkAccess.server";
@@ -60,6 +60,9 @@ import { BundleShortcodeCard } from "../components/BundleShortcodeCard";
 // ---------------------
 
 import { HelpTip } from "../components/HelpTip";
+import { UpgradeNote } from "../components/UpgradeNote";
+import { COMBINATIONS_LOCKED, planIncludes } from "../utils/planFeatures";
+import { getShopPlanFromDB } from "../utils/planUtils";
 import { AddToThemeCard } from "../components/AddToThemeCard";
 import { useAppBridge } from "@shopify/app-bridge-react";
 
@@ -229,20 +232,25 @@ const editAction = async ({ params, request }: ActionFunctionArgs): Promise<Resp
     }
 
     // Upsert discount combination
+    // Choosing them is an Advanced feature; other plans keep what the bundle has.
+    const combination = planIncludes((await getShopPlanFromDB(shop)).key, "advanced")
+      ? {
+          productDiscounts: data.discountCombination?.productDiscounts ?? true,
+          orderDiscounts: data.discountCombination?.orderDiscounts ?? true,
+          shippingDiscounts: data.discountCombination?.shippingDiscounts ?? true,
+        }
+      : {};
     await db.discountCombination.upsert({
       where: { bundleId: params.id! },
       create: {
         shop,
         bundleId: params.id!,
-        productDiscounts: data.discountCombination?.productDiscounts ?? true,
-        orderDiscounts: data.discountCombination?.orderDiscounts ?? true,
-        shippingDiscounts: data.discountCombination?.shippingDiscounts ?? true,
+        productDiscounts: true,
+        orderDiscounts: true,
+        shippingDiscounts: true,
+        ...combination,
       },
-      update: {
-        productDiscounts: data.discountCombination?.productDiscounts ?? true,
-        orderDiscounts: data.discountCombination?.orderDiscounts ?? true,
-        shippingDiscounts: data.discountCombination?.shippingDiscounts ?? true,
-      },
+      update: combination,
     });
 
     // Sync config to discount function after save
@@ -311,6 +319,7 @@ const defaultBreak = () => ({
 // ──────────────────────────────────────────────
 export default function BundleEdit() {
   const { bundle, selectedProductsData, shortcodeAllowed, shopCurrency } = useLoaderData<typeof loader>();
+  const isAdvanced = shortcodeAllowed; // both are on the Advanced plan
   const backAction = useBundleBackAction();
   const isNew = bundle.id === NEW_BUNDLE_ID;
   const submit = useSubmit();
@@ -390,8 +399,8 @@ const removeProduct = (id: string) => {
   const [showWidget, setShowWidget] = useState(bundle.showWidget);
   const [prioritySequence, setPrioritySequence] = useState(String(bundle.prioritySequence));
   const [productSelectionType, setProductSelectionType] = useState(bundle.productSelectionType);
-  const [applyOnSubscriptions, setApplyOnSubscriptions] = useState(bundle.applyOnSubscriptions);
-  const [numberOfRenewals, setNumberOfRenewals] = useState(bundle.numberOfRenewals);
+  // Coming soon: these can't be changed yet, saving keeps what was stored.
+  const { applyOnSubscriptions, numberOfRenewals } = bundle;
 
   const [quantityBreaks, setQuantityBreaks] = useState(
     bundle.quantityBreaks.map((qb: any) => ({
@@ -500,15 +509,6 @@ const removeProduct = (id: string) => {
   const showWidgetOptions = [
     { label: "Show", value: "true" },
     { label: "Hide", value: "false" },
-  ];
-
-  const renewalOptions = [
-    { label: "Unlimited", value: "Unlimited" },
-    { label: "1", value: "1" },
-    { label: "2", value: "2" },
-    { label: "3", value: "3" },
-    { label: "5", value: "5" },
-    { label: "10", value: "10" },
   ];
 
   const isSpecific = productSelectionType === "SPECIFIC_PRODUCTS";
@@ -828,53 +828,49 @@ const removeProduct = (id: string) => {
               help="Choose which other discounts a customer can use together with this one. For example, a free shipping code."
               title="Discount combinations"
               summary={
-                combined.length > 0
+                !isAdvanced
+                  ? "Available on the Advanced plan"
+                  : combined.length > 0
                   ? `Works with ${combined.join(", ").replace(/, ([^,]*)$/, " and $1")} discounts`
                   : "Doesn't work with other discounts"
               }
+              badge={!isAdvanced ? <Badge tone="warning">Advanced plan</Badge> : undefined}
             >
-              <BlockStack gap="200">
-                <Checkbox
-                  label="Product discounts"
-                  checked={productDiscounts}
-                  onChange={setProductDiscounts}
-                />
-                <Checkbox
-                  label="Order discounts"
-                  checked={orderDiscounts}
-                  onChange={setOrderDiscounts}
-                />
-                <Checkbox
-                  label="Shipping discounts"
-                  checked={shippingDiscounts}
-                  onChange={setShippingDiscounts}
-                />
-              </BlockStack>
+              {isAdvanced ? (
+                <BlockStack gap="200">
+                  <Checkbox
+                    label="Product discounts"
+                    checked={productDiscounts}
+                    onChange={setProductDiscounts}
+                  />
+                  <Checkbox
+                    label="Order discounts"
+                    checked={orderDiscounts}
+                    onChange={setOrderDiscounts}
+                  />
+                  <Checkbox
+                    label="Shipping discounts"
+                    checked={shippingDiscounts}
+                    onChange={setShippingDiscounts}
+                  />
+                </BlockStack>
+              ) : (
+                <UpgradeNote plan="Advanced" text={COMBINATIONS_LOCKED} />
+              )}
             </EditorFold>
 
             <EditorFold
               id="subscriptions"
               icon={EDITOR_ICONS.repeat}
-              help="Turn this on if the discount should also work when customers buy with a subscription or a pre-order."
+              help="Soon your discount can also work when customers buy with a subscription or a pre-order."
               title="Subscriptions and pre-orders"
-              summary={applyOnSubscriptions ? `On, renewals: ${numberOfRenewals}` : "Off"}
+              summary="Coming soon"
             >
               <BlockStack gap="400">
-                <Checkbox
-                  label="Apply on subscriptions and pre-orders"
-                  checked={applyOnSubscriptions}
-                  onChange={setApplyOnSubscriptions}
-                  helpText="Turn this on if you want this bundle to work with subscriptions and pre-orders."
+                <ComingSoonRow
+                  title="Apply on subscriptions and pre-orders"
+                  text="Your discount will also work with subscriptions and pre-orders."
                 />
-                {applyOnSubscriptions && (
-                  <Select
-                    label="Number of renewals"
-                    options={renewalOptions}
-                    value={numberOfRenewals}
-                    onChange={setNumberOfRenewals}
-                    helpText="Set the number of subscription renewals your bundle discount should apply to."
-                  />
-                )}
               </BlockStack>
             </EditorFold>
 

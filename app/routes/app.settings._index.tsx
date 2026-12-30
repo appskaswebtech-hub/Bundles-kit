@@ -224,18 +224,18 @@ export default function Settings() {
           );
         })}
         <SettingCard
-          title="General settings"
+          title="Smart Subscriptions"
           path="/app/settings/general"
           background="#f3f3f6, #e6e6ec"
           button="Open"
           example={
             <div className="st-box st-options">
-              <div><strong>Subscriptions</strong><i className="st-on" /></div>
-              <div><strong>App options</strong><i /></div>
+              <div><strong>Bundle widgets</strong><span>Coming soon</span></div>
+              <div><strong>Volume discounts</strong><span>Coming soon</span></div>
             </div>
           }
         >
-          <Text as="p" tone="subdued">Subscriptions and app options</Text>
+          <Text as="p" tone="subdued">Connect now, subscriptions coming soon</Text>
         </SettingCard>
       </div>
     </Page>
@@ -278,9 +278,6 @@ const pageCss = `
 .st-options { padding: 4px 16px; }
 .st-options > div { display: flex; align-items: center; justify-content: space-between; padding: 13px 0; }
 .st-options > div + div { border-top: 1px solid #ececf0; }
-.st-options i { display: flex; box-sizing: border-box; width: 32px; height: 19px; padding: 2px; border-radius: 10px; background: #cfcfd6; }
-.st-options i::before { content: ""; width: 15px; height: 15px; border-radius: 50%; background: #fff; }
-.st-options .st-on { justify-content: flex-end; background: #4b22c9; }
 .st-text { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: 1; padding: 15px 18px; }
 .st-dots { display: flex; margin-top: 8px; }
 .st-dots i { box-sizing: border-box; width: 24px; height: 24px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #d9d9df; }

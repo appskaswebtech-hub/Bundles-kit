@@ -29,7 +29,6 @@ import {
   Select,
   Checkbox,
   RadioButton,
-  Link,
   Modal,
   InlineError
 } from "@shopify/polaris";
@@ -52,7 +51,7 @@ import { getShopCurrency } from "../utils/shopCurrency.server";
 import { firstQuantityBreakError, lastQuantity, offersError, productsError, quantityBreakError, quantityRangeError, repeatedQuantityError } from "../utils/quantityRange";
 import { atLeastOne, cleanDecimal, cleanWhole, discountError } from "../utils/numberField";
 import { checkAppAccess } from "../utils/checkAccess.server";
-import { EDITOR_ICONS, EditorFold, EditorIcon, StatusCard, editorCss } from "../components/BundleEditorUI";
+import { ComingSoonRow, EDITOR_ICONS, EditorFold, EditorIcon, StatusCard, editorCss } from "../components/BundleEditorUI";
 import { WidgetPreview } from "../components/WidgetPreview";
 import { syncBundleConfigToDiscount, deleteShopifyDiscount } from "../utils/syncDiscount.server";
 import { handleSaveShortcode, canUseShortcode } from "../utils/shortcode.server";
@@ -64,6 +63,9 @@ import { BundleShortcodeCard } from "../components/BundleShortcodeCard";
 // ---------------------
 
 import { HelpTip } from "../components/HelpTip";
+import { UpgradeNote } from "../components/UpgradeNote";
+import { COMBINATIONS_LOCKED, planIncludes } from "../utils/planFeatures";
+import { getShopPlanFromDB } from "../utils/planUtils";
 import { AddToThemeCard } from "../components/AddToThemeCard";
 import { useAppBridge } from "@shopify/app-bridge-react";
 // ---------------------
@@ -293,20 +295,25 @@ update: {
     }
 
     // Upsert discount combination
+    // Choosing them is an Advanced feature; other plans keep what the bundle has.
+    const combination = planIncludes((await getShopPlanFromDB(shop)).key, "advanced")
+      ? {
+          productDiscounts: data.discountCombination?.productDiscounts ?? true,
+          orderDiscounts: data.discountCombination?.orderDiscounts ?? true,
+          shippingDiscounts: data.discountCombination?.shippingDiscounts ?? true,
+        }
+      : {};
     await db.discountCombination.upsert({
       where: { bundleId: params.id! },
       create: {
         shop,
         bundleId: params.id!,
-        productDiscounts: data.discountCombination?.productDiscounts ?? true,
-        orderDiscounts: data.discountCombination?.orderDiscounts ?? true,
-        shippingDiscounts: data.discountCombination?.shippingDiscounts ?? true,
+        productDiscounts: true,
+        orderDiscounts: true,
+        shippingDiscounts: true,
+        ...combination,
       },
-      update: {
-        productDiscounts: data.discountCombination?.productDiscounts ?? true,
-        orderDiscounts: data.discountCombination?.orderDiscounts ?? true,
-        shippingDiscounts: data.discountCombination?.shippingDiscounts ?? true,
-      },
+      update: combination,
     });
 
     // Sync config to discount function after save
@@ -380,7 +387,7 @@ const defaultBreak = () => ({
 export default function BundleEdit() {
   
   const { bundle, selectedProductsData, activePlan, bundleSubscriptionSettings, shortcodeAllowed, shopCurrency } = useLoaderData<typeof loader>();
-  const isAdvanced = activePlan === "advanced";
+  const isAdvanced = shortcodeAllowed; // both are on the Advanced plan
   const actionData = useActionData<{
     success?: boolean;
     error?: string;
@@ -519,14 +526,10 @@ const removeProduct = (id: string) => {
   const [showWidget, setShowWidget] = useState(bundle.showWidget);
   const [prioritySequence, setPrioritySequence] = useState(String(bundle.prioritySequence));
   const [productSelectionType, setProductSelectionType] = useState(bundle.productSelectionType);
-  const [applyOnSubscriptions, setApplyOnSubscriptions] = useState(bundle.applyOnSubscriptions);
-  const [numberOfRenewals, setNumberOfRenewals] = useState(bundle.numberOfRenewals);
- const [integrateSmartSubscrb, setIntegrateSmartSubscrb] = useState(
-  bundleSubscriptionSettings?.enable_smart_subscription ?? false
-);
-  const [integrateSmartSubscrbLabel, setIntegrateSmartSubscrbLabel] = useState(
-  bundleSubscriptionSettings?.label ?? "Subscribe & Save"
-);
+  // Coming soon: these can't be changed yet, saving keeps what was stored.
+  const { applyOnSubscriptions, numberOfRenewals } = bundle;
+  const integrateSmartSubscrb = bundleSubscriptionSettings?.enable_smart_subscription ?? false;
+  const integrateSmartSubscrbLabel = bundleSubscriptionSettings?.label ?? "Subscribe & Save";
           
   const [quantityBreaks, setQuantityBreaks] = useState(
     bundle.quantityBreaks.map((qb: any) => ({
@@ -644,16 +647,6 @@ const removeProduct = (id: string) => {
     { label: "Hide", value: "false" },
   ];
 
-  const renewalOptions = [
-    { label: "Unlimited", value: "Unlimited" },
-    { label: "1", value: "1" },
-    { label: "2", value: "2" },
-    { label: "3", value: "3" },
-    { label: "5", value: "5" },
-    { label: "10", value: "10" },
-  ];
-
-
   const isSpecific = productSelectionType === "SPECIFIC_PRODUCTS";
   const [editingBreak, setEditingBreak] = useState<number | null>(null);
 
@@ -673,13 +666,6 @@ const removeProduct = (id: string) => {
     orderDiscounts && "order",
     shippingDiscounts && "shipping",
   ].filter(Boolean);
-  const subscriptionsSummary =
-    [
-      applyOnSubscriptions && "Works on subscriptions and pre-orders",
-      integrateSmartSubscrb && "Smart Subscriptions on",
-    ]
-      .filter(Boolean)
-      .join(", ") || "Off";
 
   return (
     <Page
@@ -1054,67 +1040,26 @@ const removeProduct = (id: string) => {
                   />
                 </BlockStack>
               ) : (
-                <BlockStack gap="300">
-                  <Text as="p" tone="subdued">
-                    Upgrade to choose whether your bundle discount stacks with product, order, or
-                    shipping discounts.
-                  </Text>
-                  <InlineStack>
-                    <Button variant="primary" onClick={() => navigate("/app/billing")}>
-                      Upgrade to Advanced
-                    </Button>
-                  </InlineStack>
-                </BlockStack>
+                <UpgradeNote plan="Advanced" text={COMBINATIONS_LOCKED} />
               )}
             </EditorFold>
 
             <EditorFold
               id="subscriptions"
               icon={EDITOR_ICONS.repeat}
-              help="Turn this on if the discount should also work when customers buy with a subscription or a pre-order."
+              help="Soon your discount can also work when customers buy with a subscription or a pre-order."
               title="Subscriptions"
-              summary={subscriptionsSummary}
+              summary="Coming soon"
             >
               <BlockStack gap="400">
-                <Checkbox
-                  label="Apply on subscriptions and pre-orders"
-                  checked={applyOnSubscriptions}
-                  onChange={setApplyOnSubscriptions}
-                  helpText="Turn this on if you want this bundle to work with subscriptions and pre-orders."
+                <ComingSoonRow
+                  title="Apply on subscriptions and pre-orders"
+                  text="Your discount will also work with subscriptions and pre-orders."
                 />
-                {applyOnSubscriptions && (
-                  <Select
-                    label="Number of renewals"
-                    options={renewalOptions}
-                    value={numberOfRenewals}
-                    onChange={setNumberOfRenewals}
-                    helpText="Set the number of subscription renewals your bundle discount should apply to."
-                  />
-                )}
-                <Checkbox
-                  label="Enable Smart Subscriptions integration"
-                  checked={integrateSmartSubscrb}
-                  onChange={setIntegrateSmartSubscrb}
-                  helpText={
-                    <>
-                      Shows the{" "}
-                      <Link url="https://apps.shopify.com/kas-subscription" target="_blank">
-                        Smart Subscriptions
-                      </Link>{" "}
-                      widget in the quantity break. You must also have auto-charging subscription
-                      rules configured for the same products.
-                    </>
-                  }
+                <ComingSoonRow
+                  title="Smart Subscriptions integration"
+                  text="Customers will be able to subscribe inside the quantity break."
                 />
-                {integrateSmartSubscrb && (
-                  <TextField
-                    label="Subscription checkbox label"
-                    value={integrateSmartSubscrbLabel}
-                    onChange={setIntegrateSmartSubscrbLabel}
-                    placeholder="Subscribe & Save"
-                    autoComplete="off"
-                  />
-                )}
               </BlockStack>
             </EditorFold>
 

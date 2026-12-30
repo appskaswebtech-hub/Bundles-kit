@@ -31,6 +31,8 @@ import { BundlePlanBadge } from "../components/BundlePlanBadge";
 import { BUNDLE_TYPES, EditorIcon, EDITOR_ICONS, editorCss } from "../components/BundleEditorUI";
 import { getBundlePlans } from "../utils/bundlePlan.server";
 import db from "../db.server";
+import { planIncludes } from "../utils/planFeatures";
+import { getShopPlanFromDB } from "../utils/planUtils";
 import { activationLimitError } from "../utils/planLimit.server";
 import { bundleSummary, bundleSummaryCount } from "../utils/bundleSummary";
 import { getBundleEditPath, getNewBundlePath } from "../utils/bundleRoutes";
@@ -107,7 +109,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   const bundlePlans = await getBundlePlans(admin, shop, bundles);
 
-  return json({ bundles, total, page, search, status, counts, hasBundles, bundlePlans });
+  const canBulk = planIncludes((await getShopPlanFromDB(shop)).key, "pro");
+
+  return json({ bundles, total, page, search, status, counts, hasBundles, bundlePlans, canBulk });
 };
 
 const STANDALONE_STATUS_WARNING =
@@ -135,6 +139,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
   const formData = await request.formData();
   const intent = formData.get("intent") as string;
+
+  // Changing several bundles at once is a Pro feature; one at a time always works.
+  if (intent === "delete" || intent === "bulkStatus") {
+    const count = (JSON.parse(formData.get("ids") as string) as string[]).length;
+    if (count > 1 && !planIncludes((await getShopPlanFromDB(session.shop)).key, "pro")) {
+      return limitReached("Changing several bundles at once is available on the Pro plan. Select one bundle, or upgrade your plan.");
+    }
+  }
 
   if (intent === "delete") {
     const ids = JSON.parse(formData.get("ids") as string) as string[];
@@ -354,7 +366,7 @@ const confirmText = (action: ConfirmAction, count: number) =>
   })[action];
 
 export default function BundlesList() {
-  const { bundles, total, page, search, status, counts, hasBundles, bundlePlans } =
+  const { bundles, total, page, search, status, counts, hasBundles, bundlePlans, canBulk } =
     useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigate = useNavigate();
@@ -438,6 +450,8 @@ export default function BundlesList() {
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     );
 
+  // One bundle at a time works on every plan.
+  const bulkLocked = !canBulk && selectedIds.length > 1;
   const allSelected = bundles.length > 0 && selectedIds.length === bundles.length;
   const toggleAll = () => setSelectedIds(allSelected ? [] : bundles.map((b) => b.id));
 
@@ -558,11 +572,18 @@ export default function BundlesList() {
                   {selectedIds.length > 0 ? (
                     <div className="bl-bulk">
                       <strong>{selectedIds.length} selected</strong>
-                      <Button onClick={() => askConfirm("ACTIVE", selectedIds)}>Activate</Button>
-                      <Button onClick={() => askConfirm("PAUSED", selectedIds)}>Pause</Button>
-                      <Button tone="critical" onClick={() => askConfirm("delete", selectedIds)}>
+                      <Button disabled={bulkLocked} onClick={() => askConfirm("ACTIVE", selectedIds)}>Activate</Button>
+                      <Button disabled={bulkLocked} onClick={() => askConfirm("PAUSED", selectedIds)}>Pause</Button>
+                      <Button tone="critical" disabled={bulkLocked} onClick={() => askConfirm("delete", selectedIds)}>
                         Delete
                       </Button>
+                      {bulkLocked && (
+                        <span className="bl-locked">
+                          <EditorIcon d={EDITOR_ICONS.lock} />
+                          Change several at once with Pro
+                          <Button onClick={() => navigate("/app/billing")}>Upgrade</Button>
+                        </span>
+                      )}
                     </div>
                   ) : (
                     <>
@@ -790,6 +811,8 @@ const listCss = `
 .bl-row--head { min-height: 48px; padding-block: 8px; background: #fafafb; color: #616161; font-size: 13px; }
 .bl-bulk { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: #303030; }
 .bl-bulk strong { margin-right: 6px; }
+.bl-locked { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; color: #4a1fd0; font-weight: 600; }
+.bl-locked svg { width: 15px; height: 15px; flex-shrink: 0; }
 .bl-name { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .bl-name > div { min-width: 0; overflow-wrap: anywhere; }
 .bl-name__line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
